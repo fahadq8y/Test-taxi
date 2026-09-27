@@ -176,6 +176,30 @@ function _addMonthsClamped(date,n){ const total=date.getMonth()+n; const ty=date
 function _ubPayDate(p){ const d=p&&p.date?(p.date.toDate?p.date.toDate():new Date(p.date)):null; return (d&&!isNaN(d.getTime()))?d:null; }
  function _ubMoney(value){ const n=parseFloat(value); return Number.isFinite(n) ? Math.round(n*1000)/1000 : 0; }
  function _ubPaymentAmount(p){ return _ubMoney(p && p.amount); }
+ // A missing currentContractId is not permission to accept arbitrary rent IDs.
+ // The historical writer used driverId + the UTC date of the *current* start.
+ // Never resurrect an identity belonging to a sealed/renewed contract.
+ function _ubCurrentContractId(driverId, driver, asOf) {
+     if (!driver || !driverId) return null;
+     const startRaw = driver.contractStartDate;
+     const start = startRaw && (startRaw.toDate ? startRaw.toDate() : new Date(startRaw));
+     const history = Array.isArray(driver.contractHistory) ? driver.contractHistory : [];
+     const sealed = c => c && (c.sealed === true || c.type === 'إنهاء عقد' || c.carryOver !== undefined || c.transferredToOldDebts !== undefined);
+     const date = value => { const d = value && (value.toDate ? value.toDate() : new Date(value)); return d && !isNaN(d.getTime()) ? d : null; };
+     const end = date(driver.contractEndDate);
+     if (asOf && end && date(asOf) >= end) return null;
+     const explicit = driver.currentContractId || null;
+     if (explicit) return history.some(c => sealed(c) && c.contractId === explicit) ? null : explicit;
+     if (!start || isNaN(start.getTime())) return null;
+     const id = `${driverId}-${start.toISOString().slice(0,10)}`;
+     if (history.some(c => sealed(c) && (c.contractId === id || (date(c.startDate) && date(c.startDate).getTime() === start.getTime())))) return null;
+     const matching = history.filter(c => !sealed(c) && c.note !== 'تعديل عقد' && c.type !== 'تعديل' &&
+         c.hidden !== true && date(c.startDate) && date(c.startDate).getTime() === start.getTime() && c.contractId);
+     if (matching.some(c => c.contractId !== id)) return matching.every(c => c.contractId === matching[0].contractId) ? matching[0].contractId : null;
+     // Do not reuse an older ID after a renewal changed the current start.
+     if (history.some(c => c.contractId === id && date(c.startDate) && date(c.startDate).getTime() !== start.getTime())) return null;
+     return id;
+ }
  function _ubPaymentParts(p){
      if (!p) return [];
      if (Array.isArray(p.allocations) && p.allocations.length) {
@@ -345,7 +369,8 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
                 expectedRentTotal += monthsDiff * rate;
             }
             // 🆕 #029: حفظ الفترة للعرض التفصيلي (لا يؤثر على الحساب)
-            _periods.push({ contractId: contract.contractId || null, contractType: contract.contractType||'daily', rate: _pRate, start: periodStart, end: periodEnd, expected: _pExp, paid: _ubPeriodPaid(payments, periodStart, periodEnd, contract.contractId), isImplicit: false, sealed: false });
+            const _periodId = contract.contractId || (_toDateSafe(contract.startDate)?.getTime() === _toDateSafe(driver.contractStartDate)?.getTime() ? _ubCurrentContractId(driverId, driver) : null);
+            _periods.push({ contractId: _periodId, contractType: contract.contractType||'daily', rate: _pRate, start: periodStart, end: periodEnd, expected: _pExp, paid: _ubPeriodPaid(payments, periodStart, periodEnd, _periodId), isImplicit: false, sealed: false });
         });
 
         // 🔧 #022b: اكتشاف "العقد الضمني" للسائقين القدامى
@@ -380,7 +405,8 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
                     expectedRentTotal += _m * _drvRate;
                 }
                 // 🆕 #029: العقد الضمني كفترة عرض
-                _periods.push({ contractId: driver.currentContractId || null, contractType: _drvType, rate: _drvRate, start: _implStart, end: _implEnd, expected: _iExp, paid: _ubPeriodPaid(payments, _implStart, _implEnd, driver.currentContractId), isImplicit: true, sealed: false });
+                const _periodId = _ubCurrentContractId(driverId, driver);
+                _periods.push({ contractId: _periodId, contractType: _drvType, rate: _drvRate, start: _implStart, end: _implEnd, expected: _iExp, paid: _ubPeriodPaid(payments, _implStart, _implEnd, _periodId), isImplicit: true, sealed: false });
             }
         }
     } else if (!_noContract) {
@@ -403,7 +429,8 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
             const endMonth = _eff.getMonth();
             const monthsDiff = _completedMonthsAnchored(contractStart, _eff); // FIX #027
             expectedRentTotal = monthsDiff * rate;
-            _periods.push({ contractId: driver.currentContractId || null, contractType: 'monthly', rate: rate, start: contractStart, end: _eff, expected: expectedRentTotal, paid: _ubPeriodPaid(payments, contractStart, _eff, driver.currentContractId), isImplicit: false, sealed: false }); // 🆕 #029
+            const _periodId = _ubCurrentContractId(driverId, driver);
+            _periods.push({ contractId: _periodId, contractType: 'monthly', rate: rate, start: contractStart, end: _eff, expected: expectedRentTotal, paid: _ubPeriodPaid(payments, contractStart, _eff, _periodId), isImplicit: false, sealed: false }); // 🆕 #029
         } else {
             // عقد يومي - 🔧 FIX #010: capping at contractEndDate
             const _cEnd = driver.contractEndDate ? (driver.contractEndDate.toDate ? driver.contractEndDate.toDate() : new Date(driver.contractEndDate)) : null;
@@ -411,7 +438,8 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
             const daysSinceStart = Math.floor((_eff - contractStart) / (1000 * 60 * 60 * 24));
             const dailyWage = parseFloat(driver.dailyWage || driver.dailyRent || 0);
             expectedRentTotal = daysSinceStart * dailyWage;
-            _periods.push({ contractId: driver.currentContractId || null, contractType: 'daily', rate: dailyWage, start: contractStart, end: _eff, expected: expectedRentTotal, paid: _ubPeriodPaid(payments, contractStart, _eff, driver.currentContractId), isImplicit: false, sealed: false }); // 🆕 #029
+            const _periodId = _ubCurrentContractId(driverId, driver);
+            _periods.push({ contractId: _periodId, contractType: 'daily', rate: dailyWage, start: contractStart, end: _eff, expected: expectedRentTotal, paid: _ubPeriodPaid(payments, contractStart, _eff, _periodId), isImplicit: false, sealed: false }); // 🆕 #029
         }
     }
     
@@ -423,9 +451,30 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
           !(sealedUntil && _payDate(p) && _payDate(p) <= sealedUntil) &&
           !(_fullyEndedSealed && _payDate(p) && _payDate(p) > sealedUntil)
       );
-    const validContractIds = new Set((driver.contractHistory || []).map(c => c.contractId).filter(Boolean));
-    if (driver.currentContractId) validContractIds.add(driver.currentContractId);
-    const totalRentPaid = rentPayments.reduce((sum, p) => sum + _ubPaymentParts(p).filter(a => a.allocationKind === 'legacyRent' || (a.allocationKind === 'currentRent' && validContractIds.has(a.contractId))).reduce((s,a) => s + a.amount, 0), 0);
+     const currentRentId = _ubCurrentContractId(driverId, driver);
+     const historicalContracts = (driver.contractHistory || []).filter(c => c && c.contractId &&
+         c.sealed !== true && c.type !== 'إنهاء عقد' && c.carryOver === undefined &&
+         c.transferredToOldDebts === undefined && c.note !== 'تعديل عقد' && c.type !== 'تعديل' && c.hidden !== true);
+     const totalRentPaid = rentPayments.reduce((sum, p) => sum + _ubPaymentParts(p).filter(a => {
+         if (a.allocationKind === 'legacyRent') return true;
+         if (a.allocationKind !== 'currentRent' || !a.contractId) return false;
+         const paidAt = _payDate(p);
+         if (a.contractId === currentRentId) {
+             const start = _toDateSafe(driver.contractStartDate);
+             return !start || !paidAt || paidAt >= start;
+         }
+         // Older unsealed contracts remain valid only for payments made before
+         // the next contract began; an old reference cannot fund a new term.
+         return historicalContracts.some(c => {
+             if (c.contractId !== a.contractId) return false;
+             const start = _toDateSafe(c.startDate);
+             if (!start || !paidAt || paidAt < start) return false;
+             const next = historicalContracts.map(h => _toDateSafe(h.startDate))
+                 .filter(d => d && d > start).sort((x,y) => x-y)[0];
+             const currentStart = _toDateSafe(driver.contractStartDate);
+             return !((next && paidAt >= next) || (currentStart && currentStart > start && paidAt >= currentStart));
+         });
+     }).reduce((s,a) => s + a.amount, 0), 0);
     // #025: دفعات الأجرة المسجّلة بعد إنهاء العقد المقفول تُحوّل لسداد الدين القديم (بالتاريخ، بدون تعديل السجلات)
     const _afterEndRentPaid = _fullyEndedSealed ? payments.filter(p =>
         !p.allocations && !p.allocationKind && (p.type === 'أجرة يومية' || p.type === 'أجرة شهرية') && _payDate(p) && _payDate(p) > sealedUntil

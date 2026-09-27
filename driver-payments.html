@@ -26,7 +26,7 @@
         }
     </style>
     <script src="driver-payments-permissions-simple.js"></script>
-      <script src="unified-balance.js?v=033"></script>
+      <script src="unified-balance.js?v=034"></script>
       <style>
           .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; }
           .modal-content { background: white; margin: 5% auto; padding: 0; border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,0.2); }
@@ -1074,14 +1074,9 @@
         }
         function _dpContractId() {
             if (!currentDriver) return null;
-            const start = currentDriver.contractStartDate ? (currentDriver.contractStartDate.toDate ? currentDriver.contractStartDate.toDate() : new Date(currentDriver.contractStartDate)) : null;
-            const end = currentDriver.contractEndDate ? (currentDriver.contractEndDate.toDate ? currentDriver.contractEndDate.toDate() : new Date(currentDriver.contractEndDate)) : null;
             const asOfRaw = document.getElementById('paymentDate')?.value;
             const asOf = asOfRaw ? new Date(asOfRaw) : new Date();
-            // Exclusive end date: the end day is not an active accrual/allocation day.
-            if (end && !isNaN(end.getTime()) && asOf >= end) return null;
-            if (currentDriver.currentContractId) return currentDriver.currentContractId;
-            return start && !isNaN(start.getTime()) ? `${currentDriverId}-${start.toISOString().split('T')[0]}` : `${currentDriverId}-current`;
+            return _ubCurrentContractId(currentDriverId, currentDriver, asOf);
         }
         function _dpObligationSortValue(o) {
             const raw = o && (o.contractEnd || o.contractStart || o.createdAt);
@@ -1477,6 +1472,7 @@
                       const existingPaymentSnap = await tx.get(paymentRef);
                       if (existingPaymentSnap.exists) return;
                      const live = driverSnap.exists ? driverSnap.data() : {};
+                      if (!driverSnap.exists) throw new Error('السائق غير موجود؛ لم يتم تسجيل الدفعة');
                       const liveRevision = parseInt(live.debtAllocationRevision || 0) || 0;
                       const expectedRevision = parseInt(currentDriver.debtAllocationRevision || 0) || 0;
                       if (liveRevision !== expectedRevision) throw new Error('تغيّر حجز التخصيص أثناء التسجيل؛ أعد المحاولة');
@@ -1495,10 +1491,24 @@
                        const open = candidateDetails.map(o => ({ ...o, derivedOpeningAmount: _ubObligationOpening(o), derivedPaidAmount: reserved[o.id] || 0 }))
                            .filter(o => _dpAmount(o.derivedOpeningAmount - o.derivedPaidAmount) > 0)
                           .sort((a,b) => _dpObligationSortValue(a) - _dpObligationSortValue(b));
+                       const liveContractId = _ubCurrentContractId(currentDriverId, live, paymentDate);
+                       if (liveContractId !== _dpContractId()) throw new Error('تغيّر العقد الحالي؛ أعد تحميل بيانات السائق والتخصيص');
+                       const startMillis = value => {
+                           const d = value && (value.toDate ? value.toDate() : new Date(value));
+                           return d && !isNaN(d.getTime()) ? d.getTime() : null;
+                       };
+                       if (startMillis(live.contractStartDate) !== startMillis(currentDriver.contractStartDate) ||
+                           startMillis(live.contractEndDate) !== startMillis(currentDriver.contractEndDate)) {
+                           throw new Error('تغيّر تاريخ العقد أثناء التسجيل؛ أعد تحميل بيانات السائق');
+                       }
                       const livePlan = (paymentType === 'أجرة يومية' || paymentType === 'أجرة شهرية' || paymentType === 'دين قديم')
-                          ? buildPaymentAllocationPlan(amount, open, _dpContractId()) : [];
+                           ? buildPaymentAllocationPlan(amount, open, liveContractId) : [];
                       const finalPaymentData = { ...paymentData };
                       if (livePlan.length) {
+                           delete finalPaymentData.allocationKind;
+                           delete finalPaymentData.allocationAmount;
+                           delete finalPaymentData.obligationId;
+                           delete finalPaymentData.contractId;
                           finalPaymentData.allocations = livePlan.map(a => ({
                               allocationKind:a.allocationKind, kind:a.kind || a.allocationKind,
                               allocationAmount:_dpAmount(a.amount), amount:_dpAmount(a.amount),
@@ -1514,10 +1524,14 @@
                               if (one.contractId) finalPaymentData.contractId = one.contractId;
                           }
                       }
+                       if ((finalPaymentData.allocations || []).some(a => a.allocationKind === 'currentRent' &&
+                           (!liveContractId || a.contractId !== liveContractId))) {
+                           throw new Error('تخصيص أجرة العقد لم يعد صالحاً؛ أعد تحميل السائق');
+                       }
                       finalPaymentData.allocations && finalPaymentData.allocations.filter(a => a.allocationKind === 'oldDebt' && a.obligationId)
                           .forEach(a => { reserved[a.obligationId] = _dpAmount((reserved[a.obligationId] || 0) + a.amount); });
                       const revisedDetails = candidateDetails.map(d => ({ ...d, allocationReservedAmount: reserved[d.id] || 0 }));
-                      if (missing.length || livePlan.length) tx.update(driverRef, {
+                       if (missing.length || livePlan.length) tx.update(driverRef, {
                           oldDebtDetails: revisedDetails,
                           debtAllocationRevision: (parseInt(live.debtAllocationRevision || 0) || 0) + 1,
                           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
