@@ -4,673 +4,61 @@
     <meta charset="UTF-8">
     <meta id="viewModeViewport" name="viewport" content="width=device-width, initial-scale=1.0">
     <script src="view-toggle.js?v=001"></script>
-    <title>تاريخ التعديلات - نظام إدارة التاكسي</title>
+    <title>سجل التعديلات - نظام إدارة التاكسي</title>
     <link rel="stylesheet" href="style.css">
-    <style>
-        /* ======== تعريفات خاصة بصفحة التعديلات ======== */
-
-        /* شارات نوع العملية */
-        .action-badge {
-            display: inline-block;
-            padding: 4px 10px;
-            border-radius: 5px;
-            font-size: 12px;
-            font-weight: 700;
-            white-space: nowrap;
-        }
-        .action-edit {
-            background: rgba(255, 193, 7, 0.18);
-            color: #e6a800;
-            border: 1px solid rgba(255, 193, 7, 0.5);
-        }
-        .action-delete {
-            background: rgba(244, 67, 54, 0.15);
-            color: #f44336;
-            border: 1px solid rgba(244, 67, 54, 0.4);
-        }
-
-        /* شارات نوع السجل */
-        .record-type-badge {
-            display: inline-block;
-            padding: 3px 9px;
-            border-radius: 5px;
-            font-size: 11px;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-        .type-revenue {
-            background: rgba(0, 212, 255, 0.12);
-            color: #0099cc;
-            border: 1px solid rgba(0, 212, 255, 0.35);
-        }
-        .type-expense {
-            background: rgba(255, 107, 107, 0.12);
-            color: #cc3333;
-            border: 1px solid rgba(255, 107, 107, 0.35);
-        }
-        .type-driver {
-            background: rgba(76, 175, 80, 0.12);
-            color: #2e7d32;
-            border: 1px solid rgba(76, 175, 80, 0.35);
-        }
-
-        /* شارة الرقم المرجعي */
-        .ref-num-badge {
-            display: inline-block;
-            background: rgba(0, 212, 255, 0.12);
-            color: #0077aa;
-            border: 1px solid rgba(0, 212, 255, 0.35);
-            border-radius: 5px;
-            padding: 2px 8px;
-            font-family: monospace;
-            font-size: 11px;
-            font-weight: 600;
-            letter-spacing: 0.5px;
-            white-space: nowrap;
-        }
-
-        /* صف التعديل (أصفر) وصف الحذف (أحمر) */
-        .row-edit td {
-            background-color: rgba(255, 193, 7, 0.06) !important;
-        }
-        .row-delete td {
-            background-color: rgba(244, 67, 54, 0.06) !important;
-        }
-        .row-edit:hover td {
-            background-color: rgba(255, 193, 7, 0.14) !important;
-        }
-        .row-delete:hover td {
-            background-color: rgba(244, 67, 54, 0.12) !important;
-        }
-
-        /* خلية التغيير (قبل/بعد) */
-        .old-value {
-            color: #c62828;
-            text-decoration: line-through;
-            font-size: 12px;
-        }
-        .new-value {
-            color: #2e7d32;
-            font-size: 12px;
-            font-weight: 700;
-        }
-        .value-arrow {
-            color: #999;
-            margin: 0 3px;
-            font-size: 11px;
-        }
-
-        /* خلية السبب */
-        .reason-cell {
-            color: #555;
-            font-size: 12px;
-            font-style: italic;
-            max-width: 160px;
-            word-break: break-word;
-        }
-
-        /* خلية الوصف/السائق */
-        .desc-cell {
-            color: #444;
-            font-size: 12px;
-            max-width: 140px;
-            word-break: break-word;
-        }
-
-        /* زر عرض التفاصيل */
-        .btn-details {
-            background: linear-gradient(135deg, #667eea, #764ba2);
-            color: #fff;
-            border: none;
-            padding: 5px 12px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 12px;
-            font-weight: 600;
-            transition: all 0.25s;
-            white-space: nowrap;
-        }
-        .btn-details:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 3px 10px rgba(102, 126, 234, 0.4);
-        }
-
-        /* ======== نافذة التفاصيل ======== */
-        .details-modal {
-            display: none;
-            position: fixed;
-            z-index: 10000;
-            left: 0; top: 0;
-            width: 100%; height: 100%;
-            background: rgba(0,0,0,0.55);
-            backdrop-filter: blur(4px);
-            overflow-y: auto;
-        }
-        .details-modal-content {
-            background: #fff;
-            margin: 30px auto;
-            padding: 30px;
-            border-radius: 16px;
-            width: 92%;
-            max-width: 700px;
-            box-shadow: 0 8px 40px rgba(0,0,0,0.2);
-        }
-        .details-modal-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-            padding-bottom: 15px;
-            border-bottom: 2px solid #e9ecef;
-        }
-        .details-modal-title {
-            font-size: 20px;
-            font-weight: 700;
-            color: #333;
-        }
-        .details-close {
-            font-size: 28px;
-            cursor: pointer;
-            color: #888;
-            line-height: 1;
-            transition: color 0.2s;
-        }
-        .details-close:hover { color: #333; }
-
-        .details-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 14px;
-            margin-bottom: 20px;
-        }
-        .details-field {
-            background: #f8f9fa;
-            border-radius: 8px;
-            padding: 12px 14px;
-        }
-        .details-field-label {
-            font-size: 11px;
-            color: #888;
-            text-transform: uppercase;
-            letter-spacing: 0.4px;
-            margin-bottom: 4px;
-        }
-        .details-field-value {
-            font-size: 14px;
-            font-weight: 600;
-            color: #333;
-            word-break: break-word;
-        }
-        .details-snapshot {
-            background: #f8f9fa;
-            border-radius: 10px;
-            padding: 16px;
-            margin-top: 10px;
-        }
-        .details-snapshot h4 {
-            font-size: 14px;
-            color: #555;
-            margin-bottom: 12px;
-            border-bottom: 1px solid #e0e0e0;
-            padding-bottom: 8px;
-        }
-        .snapshot-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 6px 0;
-            border-bottom: 1px solid #eee;
-            font-size: 13px;
-        }
-        .snapshot-row:last-child { border-bottom: none; }
-        .snapshot-key { color: #777; font-size: 12px; }
-        .snapshot-val { color: #333; font-weight: 600; }
-
-        /* ======== إحصائيات ======== */
-        .filter-stats {
-            background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
-            border-radius: 12px;
-            padding: 18px 20px;
-            margin-bottom: 20px;
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-            gap: 12px;
-        }
-        .filter-stats .stat-item {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            text-align: center;
-            gap: 4px;
-        }
-        .filter-stats .stat-label {
-            color: #666;
-            font-size: 12px;
-        }
-        .filter-stats .stat-value {
-            font-size: 20px;
-            font-weight: 700;
-            color: #333;
-        }
-        .filter-stats .stat-value.edits { color: #e6a800; }
-        .filter-stats .stat-value.deletes { color: #f44336; }
-        .filter-stats .stat-value.filtered { color: #667eea; }
-
-        /* ======== تصميم الجدول الرئيسي ======== */
-        .history-table-wrap {
-            background: white;
-            border-radius: 15px;
-            padding: 25px;
-            box-shadow: 0 8px 25px rgba(0,0,0,0.1);
-            margin-bottom: 20px;
-        }
-        .history-table-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 15px;
-            flex-wrap: wrap;
-            gap: 10px;
-        }
-        .history-table-header h3 {
-            color: #333;
-            font-size: 18px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        .pagination-controls {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-size: 13px;
-            color: #555;
-        }
-        .pagination-controls select {
-            padding: 6px 10px;
-            border: 1px solid #ddd;
-            border-radius: 6px;
-            font-size: 13px;
-            font-family: inherit;
-        }
-
-        .history-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 5px;
-            min-width: 900px;
-        }
-        .history-table thead {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            position: sticky;
-            top: 0;
-            z-index: 5;
-        }
-        .history-table th {
-            color: white;
-            padding: 14px 12px;
-            text-align: center;
-            font-weight: 600;
-            font-size: 13px;
-            white-space: nowrap;
-            text-shadow: 0 1px 2px rgba(0,0,0,0.15);
-        }
-        .history-table td {
-            padding: 13px 11px;
-            text-align: center;
-            border-bottom: 1px solid #e9ecef;
-            font-size: 13px;
-            color: #333;
-            vertical-align: middle;
-        }
-        .history-table tbody tr {
-            background-color: white;
-            transition: all 0.2s;
-        }
-        .history-table tbody tr:nth-child(even) {
-            background-color: #f8f9fa;
-        }
-        .history-table tbody tr:hover td {
-            background-color: #e8f0fe !important;
-            cursor: pointer;
-        }
-        .history-table tbody tr:last-child td {
-            border-bottom: none;
-        }
-
-        /* بطاقات الهاتف */
-        .mobile-history-cards {
-            display: none;
-        }
-        .mobile-history-card {
-            background: white;
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 12px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.08);
-            border-right: 4px solid #667eea;
-        }
-        .mobile-history-card.card-delete {
-            border-right-color: #f44336;
-        }
-        .mobile-history-card.card-edit {
-            border-right-color: #ffc107;
-        }
-        .mhc-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            margin-bottom: 10px;
-            flex-wrap: wrap;
-            gap: 6px;
-        }
-        .mhc-badges {
-            display: flex;
-            gap: 6px;
-            flex-wrap: wrap;
-        }
-        .mhc-time {
-            font-size: 11px;
-            color: #888;
-        }
-        .mhc-body {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 10px;
-        }
-        .mhc-field label {
-            font-size: 10px;
-            color: #999;
-            display: block;
-            margin-bottom: 2px;
-        }
-        .mhc-field span {
-            font-size: 13px;
-            font-weight: 600;
-            color: #333;
-        }
-        .mhc-footer {
-            border-top: 1px solid #f0f0f0;
-            padding-top: 8px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 6px;
-        }
-        .mhc-reason {
-            font-size: 12px;
-            color: #666;
-            font-style: italic;
-        }
-
-        /* ======== التذييل (Pagination) ======== */
-        .pagination-footer {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-top: 15px;
-            padding: 10px 0;
-            flex-wrap: wrap;
-            gap: 10px;
-        }
-        .pagination-info {
-            color: #666;
-            font-size: 13px;
-        }
-        .pagination-buttons {
-            display: flex;
-            gap: 8px;
-            align-items: center;
-        }
-        .pagination-buttons button {
-            background: #667eea;
-            color: #fff;
-            border: none;
-            padding: 7px 16px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 13px;
-            font-family: inherit;
-            transition: all 0.2s;
-        }
-        .pagination-buttons button:hover:not(:disabled) {
-            background: #5568d3;
-        }
-        .pagination-buttons button:disabled {
-            background: #ccc;
-            cursor: not-allowed;
-        }
-        .pagination-buttons span {
-            color: #555;
-            font-size: 13px;
-        }
-
-        /* ======== Responsive ======== */
-        @media (max-width: 768px) {
-            .history-table-wrap {
-                overflow-x: auto;
-                -webkit-overflow-scrolling: touch;
-            }
-            .history-table {
-                display: none;
-            }
-            .mobile-history-cards {
-                display: block;
-            }
-            .filter-stats {
-                grid-template-columns: repeat(2, 1fr);
-            }
-            .details-grid {
-                grid-template-columns: 1fr;
-            }
-            .pagination-footer {
-                flex-direction: column;
-                align-items: center;
-            }
-        }
-    
-          /* 🔧 FIX #020 (2026-05-06) */
-          .record-type-badge.type-driver-data { background:#06b6d420;color:#0891b2;border:1px solid #06b6d455; }
-          .record-type-badge.type-contract    { background:#8b5cf620;color:#7c3aed;border:1px solid #8b5cf655; }
-          .record-type-badge.type-olddebts    { background:#f59e0b20;color:#d97706;border:1px solid #f59e0b55; }
-          .record-type-badge.type-archive     { background:#6b728020;color:#4b5563;border:1px solid #6b728055; }
-          .record-type-badge.type-restore     { background:#22c55e20;color:#16a34a;border:1px solid #22c55e55; }
-          .action-badge.action-restore { background:#dcfce7;color:#16a34a; }
-          .action-badge.action-special { background:#ede9fe;color:#7c3aed; }
-          .btn-restore:hover { background:#16a34a !important; }
-      </style>
+    <link rel="stylesheet" href="history-ledger.css?v=202609-history1">
 </head>
 <body>
-    <div class="container">
-        <!-- Header -->
-        <div class="header">
-            <h1>📜 تاريخ التعديلات</h1>
-            <p>سجل كامل لجميع التعديلات والحذوفات على الإيرادات والمصروفات ودفعات السائقين</p>
+    <main class="container ledger">
+        <header class="header">
+            <h1>سجل التعديلات</h1>
+            <p>مرجع للعمل: ماذا تغيّر في السجلات، ومتى، ولماذا.</p>
             <div class="nav-buttons">
-                <a href="admin-dashboard.html" class="nav-btn">🏠 لوحة التحكم</a>
-                <a href="revenues.html" class="nav-btn">💰 الإيرادات</a>
-                <a href="expenses.html" class="nav-btn">💸 المصروفات</a>
-                <a href="driver-payments.html" class="nav-btn">👤 دفعات السائقين</a>
+                <a href="admin-dashboard.html" class="nav-btn">لوحة التحكم</a>
+                <a href="revenues.html" class="nav-btn">الإيرادات</a>
+                <a href="expenses.html" class="nav-btn">المصروفات</a>
+                <a href="driver-payments.html" class="nav-btn">دفعات السائقين</a>
             </div>
-        </div>
-
-        <!-- Filter Section -->
-        <div class="filter-section">
-            <h3>🔍 البحث والفلتر</h3>
-            <div class="filter-grid">
-                <div class="form-group">
-                    <label>🔍 بحث نصي</label>
-                    <input type="text" id="searchText" placeholder="ابحث باسم المستخدم أو السبب أو الوصف..." oninput="applyFilters()">
-                </div>
-                <div class="form-group">
-                    <label>⚡ نوع العملية</label>
-                    <select id="actionFilter" onchange="applyFilters()">
-                          <option value="">جميع العمليات</option>
-                          <option value="edit">✏️ تعديل</option>
-                          <option value="create">➕ إضافة</option>
-                          <option value="void">🚫 إلغاء</option>
-                          <option value="reversal">↩️ تراجع موثق</option>
-                          <option value="delete">🗑️ حذف</option>
-                          <option value="newContract">📝 عقد جديد</option>
-                          <option value="endContract">🛑 إنهاء عقد</option>
-                          <option value="archive">🗄️ أرشفة</option>
-                          <option value="restore">♻️ استعادة</option>
-                          <option value="permanentDelete">⚠️ حذف نهائي</option>
-                          <option value="addUser">➕ إضافة مستخدم</option>
-                          <option value="updateUser">✏️ تعديل مستخدم</option>
-                          <option value="deleteUser">🗑️ حذف مستخدم</option>
-                          <option value="activateUser">✅ تفعيل مستخدم</option>
-                          <option value="deactivateUser">⛔ تعطيل مستخدم</option>
-                          <option value="changePassword">🔑 تغيير كلمة المرور</option>
-                      </select>
-                </div>
-                <div class="form-group">
-                    <label>📂 نوع السجل</label>
-                    <select id="recordTypeFilter" onchange="applyFilters()">
-                          <option value="">جميع الأنواع</option>
-                          <optgroup label="💵 المالية">
-                              <option value="revenue">💰 إيراد مباشر</option>
-                              <option value="expense">💸 مصروف مباشر</option>
-                              <option value="driverPayment">👤 دفعة سائق</option>
-                          </optgroup>
-                          <optgroup label="🧑 السائقين والعقود">
-                              <option value="driver">🪪 بيانات سائق</option>
-                              <option value="contract">📝 عقد سائق</option>
-                              <option value="oldDebts">💼 ديون قديمة</option>
-                              <option value="archive">🗄️ أرشيف / حذف نهائي</option>
-                              <option value="restore">♻️ استعادة من الأرشيف</option>
-                              <option value="user">👥 مستخدم نظام</option>
-                          </optgroup>
-                      </select>
-                </div>
-                <div class="form-group">
-                    <label>👤 من قام بالعملية</label>
-                    <select id="roleFilter" onchange="applyFilters()">
-                        <option value="">الجميع</option>
-                        <option value="admin">المدير</option>
-                        <option value="accountant">المحاسب</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label>📅 من تاريخ</label>
-                    <input type="date" id="fromDate" onchange="applyFilters()">
-                </div>
-                <div class="form-group">
-                    <label>📅 إلى تاريخ</label>
-                    <input type="date" id="toDate" onchange="applyFilters()">
-                </div>
+        </header>
+        <section class="ledger-panel" aria-label="البحث في التغييرات">
+            <label>بحث في المحمّل <input id="ledgerSearch" type="search" placeholder="اسم السائق، الوصف، السبب..."></label>
+            <label>العملية <select id="ledgerAction"><option value="">الكل</option></select></label>
+            <label>نوع السجل <select id="ledgerType"><option value="">الكل</option></select></label>
+            <label>من <input id="ledgerFrom" type="date"></label>
+            <label>إلى <input id="ledgerTo" type="date"></label>
+            <label>الوقت <select id="ledgerTime"><option value="">الكل</option><option value="undated">بلا تاريخ فقط</option></select></label>
+            <button id="ledgerClear" type="button">مسح الفلاتر</button>
+        </section>
+        <section class="ledger-panel" aria-label="نطاق التحميل">
+            <p id="ledgerScope">البحث والعدد يشملان المحمّل فقط. تصفح الأحدث حسب وقت التسجيل؛ السجلات بلا وقت تحتاج مسح السجلات القديمة.</p>
+            <div class="ledger-actions">
+                <button id="ledgerMore" type="button">تحميل الأقدم حسب الوقت</button>
+                <button id="ledgerLegacy" type="button">مسح السجلات القديمة / بلا تاريخ</button>
+                <button id="ledgerAll" type="button">بحث شامل (قد يستهلك قراءات كثيرة)</button>
+                <button id="ledgerCancel" type="button" hidden>إيقاف البحث الشامل</button>
+                <button id="ledgerRetry" type="button" hidden>إعادة المحاولة</button>
             </div>
-            <div class="filter-actions">
-                <button class="btn btn-secondary" onclick="clearFilters()">🗑️ مسح الفلاتر</button>
+            <p id="ledgerStatus" role="status" aria-live="polite">جاري التحقق من تسجيل الدخول…</p>
+            <a id="ledgerLogin" href="index.html" hidden>صفحة تسجيل الدخول</a>
+            <details id="ledgerErrorDetails" hidden><summary>تفاصيل مشكلة التحميل</summary><span id="ledgerErrorText"></span></details>
+            <p id="ledgerCount" role="status">لم يُحمّل أي سجل بعد</p>
+        </section>
+        <section class="ledger-panel" aria-label="النتائج">
+            <div id="ledgerCards" class="ledger-cards"></div>
+            <div class="ledger-actions">
+                <button id="ledgerPrev" type="button">السابق</button>
+                <span id="ledgerPage"></span>
+                <button id="ledgerNext" type="button">التالي</button>
             </div>
-        </div>
-
-        <!-- Stats Bar -->
-        <div class="filter-stats">
-            <div class="stat-item">
-                <span class="stat-label">إجمالي السجلات</span>
-                <span class="stat-value" id="totalCount">0</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-label">تعديلات</span>
-                <span class="stat-value edits" id="editCount">0</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-label">حذوفات</span>
-                <span class="stat-value deletes" id="deleteCount">0</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-label">النتائج الحالية</span>
-                <span class="stat-value filtered" id="filteredCount">0</span>
-            </div>
-        </div>
-
-        <!-- History Table -->
-        <p id="historyScope" role="status" style="padding:12px;background:#fff3cd;color:#654d00;">
-            الفلاتر والبحث والإحصائيات تشمل السجلات المحمّلة فقط، وليست كامل السجل. تحميل الأقدم يوسّع نطاق البحث.
-            التحميل حسب معرّف المستند ويشمل السجلات بلا توقيت؛ ترتيب العرض حسب التوقيت داخل المحمّل فقط، وليس أحدث السجل الكامل.
-            استخدم «تحميل الكل» للبحث في كامل السجل (قد يستهلك قراءات كثيرة).
-        </p>
-        <button id="loadMoreHistory" type="button" onclick="loadHistory(true)">تحميل دفعة أخرى</button>
-        <button id="loadAllHistory" type="button" onclick="loadAllHistory()">تحميل الكل للبحث الشامل</button>
-        <span id="historyLoadStatus" role="status"></span>
-        <div class="history-table-wrap">
-            <div class="history-table-header">
-                <h3>📋 سجل التعديلات</h3>
-                <div class="pagination-controls">
-                    <label>عرض:</label>
-                    <select id="itemsPerPageSelect" onchange="changeItemsPerPage()">
-                        <option value="20" selected>20 سجل</option>
-                        <option value="50">50 سجل</option>
-                        <option value="100">100 سجل</option>
-                    </select>
-                </div>
-            </div>
-
-            <!-- Desktop Table -->
-            <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;">
-                <table class="history-table">
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>العملية</th>
-                            <th>نوع السجل</th>
-                            <th>الرقم المرجعي</th>
-                            <th>الوصف / السائق</th>
-                            <th>الحقل المعدَّل</th>
-                            <th>التغيير (قبل ← بعد)</th>
-                            <th>من قام بالعملية</th>
-                            <th>التاريخ والوقت</th>
-                            <th>السبب</th>
-                            <th>التفاصيل</th>
-                        </tr>
-                    </thead>
-                    <tbody id="historyTableBody">
-                        <tr>
-                            <td colspan="11" class="no-data">⏳ جاري تحميل سجل التعديلات...</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <!-- Mobile Cards -->
-            <div class="mobile-history-cards" id="mobileHistoryCards">
-                <div class="no-data">⏳ جاري تحميل سجل التعديلات...</div>
-            </div>
-
-            <!-- Pagination -->
-            <div class="pagination-footer">
-                <div class="pagination-info">
-                    <span id="paginationInfo">عرض 0 من 0</span>
-                </div>
-                <div class="pagination-buttons">
-                    <button id="prevPage" onclick="changePage(-1)" disabled>السابق</button>
-                    <span id="pageNumbers">صفحة 1 من 1</span>
-                    <button id="nextPage" onclick="changePage(1)" disabled>التالي</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Details Modal -->
-    <div id="detailsModal" class="details-modal" onclick="closeDetailsModal(event)">
-        <div class="details-modal-content" onclick="event.stopPropagation()">
-            <div class="details-modal-header">
-                <span class="details-modal-title" id="detailsModalTitle">📋 تفاصيل السجل</span>
-                <span class="details-close" onclick="closeDetailsModal()">&times;</span>
-            </div>
-            <div id="detailsModalBody"></div>
-        </div>
-    </div>
-
+        </section>
+    </main>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-    <script src="audit-history.js?v=202609-audit3"></script>
+    <script src="audit-history.js?v=202609-history1"></script>
+    <script src="history-ledger.js?v=202609-history1"></script>
     <script>
-        const firebaseConfig = {
+        firebase.initializeApp({
             apiKey: "AIzaSyB8Q9CYIWXPmTdiz3vPiLlPYFxiJu0vE_g",
             authDomain: "taxi-management-system-d8210.firebaseapp.com",
             projectId: "taxi-management-system-d8210",
@@ -678,699 +66,110 @@
             messagingSenderId: "720874424166",
             appId: "1:720874424166:web:25f9c6d126e792b2e5eaa7",
             measurementId: "G-GY8820W410"
-        };
-        firebase.initializeApp(firebaseConfig);
+        });
         const db = firebase.firestore();
 
-        let allHistory = [];
-        let filteredHistory = [];
-        let currentPage = 1;
-        let itemsPerPage = 20;
-        let totalPages = 1;
-        const historyBatchSize = 100;
-        let historyCursor = null;
-        let historyHasMore = true;
-        let historyLoading = false;
-
-        // انتظار جاهزية Firebase Auth (يحل race condition مع IndexedDB restoration)
-        function waitForAuth() {
-            return new Promise((resolve) => {
-                const u = firebase.auth().currentUser;
-                if (u) { resolve(u); return; }
-                const unsub = firebase.auth().onAuthStateChanged((user) => { unsub(); resolve(user); });
+        // Restore is owner-only. Re-read both the delete event and destination in
+        // one transaction; allocated/voided payments cannot be copied as records.
+        function isRestorable(item) {
+            const snap = item.fullSnapshot;
+            return item.action === 'delete'
+                && ['revenue','expense','driverPayment'].includes(item.recordType)
+                && snap && !item.restoredAt
+                && !(snap.allocationKind || snap.obligationId || snap.contractId
+                    || (Array.isArray(snap.allocations) && snap.allocations.length))
+                && snap.status !== 'voided';
+        }
+        const restoreCollectionMap = {
+            revenue: 'revenues', expense: 'expenses', driverPayment: 'driverPayments'
+        };
+        async function commitDeletedRecordRestore(historyId, collName, actor, userName, userRole, restoreReason) {
+            if (!restoreReason || !restoreReason.trim()) throw new Error('سبب الاستعادة مطلوب');
+            const historyRef = db.collection('editHistory').doc(historyId);
+            const restoreAuditRef = db.collection('editHistory').doc();
+            return db.runTransaction(async transaction => {
+                if (firebase.auth().currentUser?.email !== 'f5h5d_q8@hotmail.com' ||
+                    firebase.auth().currentUser.uid !== actor.uid) throw new Error('الاستعادة متاحة للمالك فقط');
+                const historyDoc = await transaction.get(historyRef);
+                if (!historyDoc.exists) throw new Error('سجل الحذف غير موجود');
+                const currentItem = { id: historyDoc.id, ...historyDoc.data() };
+                if (!isRestorable(currentItem)) {
+                    throw new Error(currentItem.restoredAt ? 'تمت استعادة هذا السجل مسبقاً' : 'هذا السجل غير قابل للاستعادة');
+                }
+                const currentCollection = restoreCollectionMap[currentItem.recordType];
+                if (currentCollection !== collName) throw new Error('تغيّر نوع السجل؛ أعد تحميل الصفحة');
+                const currentSnap = currentItem.fullSnapshot;
+                const originalTargetId = currentItem.recordId || currentSnap.id;
+                if (!originalTargetId) throw new Error('معرّف السجل الأصلي مفقود؛ لا يمكن التحقق من الاستعادة بأمان');
+                const originalTargetRef = db.collection(collName).doc(originalTargetId);
+                const originalTargetDoc = await transaction.get(originalTargetRef);
+                if (originalTargetDoc.exists) throw new Error('السجل الأصلي موجود بالفعل؛ لم تتم الاستعادة');
+                const restoreData = { ...currentSnap };
+                delete restoreData.id;
+                restoreData.restoredAt = firebase.firestore.FieldValue.serverTimestamp();
+                restoreData.restoredBy = userName;
+                restoreData.restoredFromHistoryId = historyId;
+                transaction.set(originalTargetRef, restoreData);
+                transaction.update(historyRef, {
+                    restoredAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    restoredBy: userName,
+                    restoredById: actor.uid,
+                    restoredToId: originalTargetRef.id,
+                    restoreAuditId: restoreAuditRef.id
+                });
+                transaction.set(restoreAuditRef, {
+                    recordType: currentItem.recordType, recordId: originalTargetRef.id, action: 'restore',
+                    refNum: currentSnap.refNum || currentItem.refNum || null,
+                    description: 'استعادة سجل محذوف - ' + (currentSnap.description || currentSnap.type || currentItem.description || ''),
+                    driverName: currentSnap.driverName || currentItem.driverName || null,
+                    driverId: currentSnap.driverId || currentItem.driverId || null,
+                    editReason: restoreReason.trim(),
+                    restoredFromHistoryId: historyId,
+                    fullSnapshotAfter: { id: originalTargetRef.id, ...restoreData },
+                    editedBy: userName,
+                    editedById: actor.uid,
+                    editorRole: userRole,
+                    editedByRole: userRole,
+                    timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                return originalTargetRef.id;
             });
         }
-
-        // ======== تحميل البيانات ========
-        async function loadHistory(append = false) {
-            if (historyLoading || (append && !historyHasMore)) return;
-            historyLoading = true;
-            const loadButton = document.getElementById('loadMoreHistory');
-            const loadStatus = document.getElementById('historyLoadStatus');
-            loadButton.disabled = true;
-            loadStatus.textContent = 'جاري التحميل…';
-            try {
-                const _user = await waitForAuth();
-                if (!_user) {
-                    loadStatus.textContent = 'يجب تسجيل الدخول لتحميل السجل';
-                    document.body.insertAdjacentHTML('afterbegin', '<div style="padding:20px;background:#fff3cd;color:#856404;text-align:center;border-bottom:2px solid #ffc107;">⚠️ يجب تسجيل الدخول أولاً. <a href="index.html" style="color:#0a84ff;font-weight:bold;">↩ صفحة الدخول</a></div>');
-                    return;
-                }
-                let query = db.collection('editHistory').orderBy(firebase.firestore.FieldPath.documentId(), 'desc');
-                if (append && historyCursor) query = query.startAfter(historyCursor);
-                const snapshot = await query.limit(historyBatchSize).get();
-                if (!append) allHistory = [];
-                const loadedIds = new Set(allHistory.map(item => item.id));
-                snapshot.forEach(doc => {
-                    if (!loadedIds.has(doc.id)) allHistory.push(AuditHistory.normalize(doc.data(), doc.id));
-                });
-                allHistory.sort((a, b) => {
-                    const aDate = AuditHistory.date(a.timestamp), bDate = AuditHistory.date(b.timestamp);
-                    return (bDate ? bDate.getTime() : -Infinity) - (aDate ? aDate.getTime() : -Infinity) ||
-                        String(b.id).localeCompare(String(a.id));
-                });
-                historyCursor = snapshot.docs[snapshot.docs.length - 1] || historyCursor;
-                historyHasMore = snapshot.size === historyBatchSize;
-                loadStatus.textContent = `تم تحميل ${allHistory.length} سجل` +
-                    (historyHasMore ? ' — توجد دفعات أخرى' : ' — اكتمل مسح السجل، بما فيه السجلات بلا توقيت');
-
-                updateStats();
-                applyFilters();
-                return true;
-            } catch (error) {
-                loadStatus.textContent = 'فشل التحميل: ' + error.message + ' — أعد المحاولة';
-                console.error('خطأ في تحميل الهيستوري:', error);
-                if (!allHistory.length) document.getElementById('historyTableBody').innerHTML =
-                    '<tr><td colspan="11" class="no-data">❌ حدث خطأ في تحميل البيانات</td></tr>';
-                if (!allHistory.length) document.getElementById('mobileHistoryCards').innerHTML =
-                    '<div class="no-data">❌ حدث خطأ في تحميل البيانات</div>';
-                return false;
-            } finally {
-                historyLoading = false;
-                loadButton.disabled = !historyHasMore;
-            }
-        }
-
-        async function loadAllHistory() {
-            if (historyLoading) return;
-            const button = document.getElementById('loadAllHistory');
-            button.disabled = true;
-            try {
-                while (historyHasMore) {
-                    if (!await loadHistory(true)) break;
-                }
-            } finally {
-                button.disabled = false;
-            }
-        }
-
-        // ======== تحديث الإحصائيات ========
-        function updateStats() {
-            const editCount = allHistory.filter(h => h.action === 'edit').length;
-            const deleteCount = allHistory.filter(h => h.action === 'delete').length;
-            document.getElementById('totalCount').textContent = allHistory.length;
-            document.getElementById('editCount').textContent = editCount;
-            document.getElementById('deleteCount').textContent = deleteCount;
-        }
-
-        // ======== تطبيق الفلاتر ========
-        function applyFilters() {
-            for (const [id,title,get] of [['actorFilter','هوية المحرر',e=>AuditHistory.normalize(e).editedById||e.editedBy||''],['sourceFilter','صفحة المصدر',e=>AuditHistory.normalize(e).source],['actionFilter','',e=>AuditHistory.normalize(e).action],['recordTypeFilter','',e=>e.recordType]]) {
-                let select=document.getElementById(id);
-                if(!select){const box=document.createElement('label');box.textContent=title;select=document.createElement('select');select.id=id;select.onchange=applyFilters;box.appendChild(select);document.querySelector('.filter-grid').appendChild(box);}
-                const current=select.value;
-                select.replaceChildren(new Option('الجميع',''),...[...new Set(allHistory.map(get).filter(Boolean))].sort().map(v=>new Option(AuditHistory.label(v),v)));
-                select.value=current;
-            }
-            const searchText = document.getElementById('searchText').value.toLowerCase().trim();
-            const actionFilter = document.getElementById('actionFilter').value;
-            const recordTypeFilter = document.getElementById('recordTypeFilter').value;
-            const roleFilter = document.getElementById('roleFilter').value;
-            const fromDate = document.getElementById('fromDate').value;
-            const toDate = document.getElementById('toDate').value;
-
-            filteredHistory = allHistory.filter(item => {
-                item=AuditHistory.normalize(item);
-                if(document.getElementById('actorFilter').value && document.getElementById('actorFilter').value!==(item.editedById||item.editedBy||''))return false;
-                if(document.getElementById('sourceFilter').value && document.getElementById('sourceFilter').value!==item.source)return false;
-                if (searchText) {
-                    const searchFields = AuditHistory.searchText(item);
-                    if (!searchFields.includes(searchText)) return false;
-                }
-                if (actionFilter && item.action !== actionFilter) return false;
-                if (recordTypeFilter && item.recordType !== recordTypeFilter) return false;
-                if (roleFilter && item.editedByRole !== roleFilter) return false;
-                if (fromDate || toDate) {
-                    const itemDate = AuditHistory.date(item.timestamp);
-                    if (!itemDate) return false;
-                    const itemDateStr = itemDate.toISOString().split('T')[0];
-                    if (fromDate && itemDateStr < fromDate) return false;
-                    if (toDate && itemDateStr > toDate) return false;
-                }
-                return true;
-            });
-
-            document.getElementById('filteredCount').textContent = filteredHistory.length;
-            currentPage = 1;
-            displayHistory();
-        }
-
-        // ======== عرض الجدول ========
-        
-          // 🔧 FIX #020 (2026-05-06): دوال مساعدة + restoreRecord
-          function getRecordTypeMeta(rt) {
-              const m = {
-                  revenue:       { label: '💰 إيراد',      cls: 'type-revenue',     color: '#10b981' },
-                  expense:       { label: '💸 مصروف',     cls: 'type-expense',     color: '#ef4444' },
-                  driverPayment: { label: '👤 دفعة سائق', cls: 'type-driver',      color: '#3b82f6' },
-                  driver:        { label: '🪪 سائق',       cls: 'type-driver-data', color: '#06b6d4' },
-                  contract:      { label: '📝 عقد',        cls: 'type-contract',    color: '#8b5cf6' },
-                  oldDebts:      { label: '💼 ديون قديمة', cls: 'type-olddebts',    color: '#f59e0b' },
-                  archive:       { label: '🗄️ أرشيف',     cls: 'type-archive',     color: '#6b7280' },
-                  restore:       { label: '♻️ استعادة',   cls: 'type-restore',     color: '#22c55e' },
-                  user:          { label: '👥 مستخدم',    cls: 'type-user',        color: '#ec4899' }
-              };
-              return m[rt] || { label: rt || '—', cls: '', color: '#999' };
-          }
-          function getActionLabel(action) {
-              const m = { create:'➕ إضافة', void:'🚫 إلغاء', reversal:'↩️ تراجع موثق',
-                  edit:'✏️ تعديل', delete:'🗑️ حذف', newContract:'📝 عقد جديد',
-                  endContract:'🛑 إنهاء عقد', archive:'🗄️ أرشفة', restore:'♻️ استعادة',
-                  permanentDelete:'⚠️ حذف نهائي',
-                  addUser:'➕ إضافة مستخدم', updateUser:'✏️ تعديل مستخدم',
-                  deleteUser:'🗑️ حذف مستخدم', activateUser:'✅ تفعيل مستخدم',
-                  deactivateUser:'⛔ تعطيل مستخدم', changePassword:'🔑 تغيير كلمة المرور' };
-              return m[action] || action;
-          }
-          function isRestorable(item) {
-              // Allocated payments are voided, not deleted. Copying their snapshot
-              // would bypass obligation reservations and duplicate financial effects.
-              const snap = item.fullSnapshot;
-              return item.action === 'delete'
-                  && ['revenue','expense','driverPayment'].includes(item.recordType)
-                  && snap && !item.restoredAt
-                  && !(snap.allocationKind || snap.obligationId || snap.contractId
-                      || (Array.isArray(snap.allocations) && snap.allocations.length))
-                  && snap.status !== 'voided';
-          }
-          const restoreCollectionMap = {
-              revenue: 'revenues',
-              expense: 'expenses',
-              driverPayment: 'driverPayments'
-          };
-
-          async function commitDeletedRecordRestore(historyId, collName, actor, userName, userRole) {
-              const historyRef = db.collection('editHistory').doc(historyId);
-              const restoreAuditRef = db.collection('editHistory').doc();
-              return db.runTransaction(async transaction => {
-                  const historyDoc = await transaction.get(historyRef);
-                  if (!historyDoc.exists) throw new Error('سجل الحذف غير موجود');
-                  const currentItem = { id: historyDoc.id, ...historyDoc.data() };
-                  if (!isRestorable(currentItem)) {
-                      throw new Error(currentItem.restoredAt ? 'تمت استعادة هذا السجل مسبقاً' : 'هذا السجل غير قابل للاستعادة');
-                  }
-                  const currentCollection = restoreCollectionMap[currentItem.recordType];
-                  if (currentCollection !== collName) throw new Error('تغيّر نوع السجل؛ أعد تحميل الصفحة');
-                  const currentSnap = currentItem.fullSnapshot;
-                  const originalTargetId = currentItem.recordId || currentSnap.id;
-                  if (!originalTargetId) throw new Error('معرّف السجل الأصلي مفقود؛ لا يمكن التحقق من الاستعادة بأمان');
-
-                  const originalTargetRef = db.collection(collName).doc(originalTargetId);
-                  const originalTargetDoc = await transaction.get(originalTargetRef);
-                  if (originalTargetDoc.exists) {
-                      throw new Error('السجل الأصلي موجود بالفعل؛ لم تتم الاستعادة');
-                  }
-
-                  const restoreData = { ...currentSnap };
-                  delete restoreData.id;
-                  restoreData.restoredAt = firebase.firestore.FieldValue.serverTimestamp();
-                  restoreData.restoredBy = userName;
-                  restoreData.restoredFromHistoryId = historyId;
-                  // Claim the same destination we checked, including across
-                  // distinct legacy delete events for the same original record.
-                  transaction.set(originalTargetRef, restoreData);
-                  transaction.update(historyRef, {
-                      restoredAt: firebase.firestore.FieldValue.serverTimestamp(),
-                      restoredBy: userName,
-                      restoredById: actor.uid,
-                      restoredToId: originalTargetRef.id,
-                      restoreAuditId: restoreAuditRef.id
-                  });
-                  transaction.set(restoreAuditRef, {
-                      recordType: currentItem.recordType, recordId: originalTargetRef.id, action: 'restore',
-                      refNum: currentSnap.refNum || currentItem.refNum || null,
-                      description: 'استعادة سجل محذوف - ' + (currentSnap.description || currentSnap.type || currentItem.description || ''),
-                      driverName: currentSnap.driverName || currentItem.driverName || null,
-                      driverId: currentSnap.driverId || currentItem.driverId || null,
-                      editReason: 'استعادة من شاشة سجل التعديلات',
-                      restoredFromHistoryId: historyId,
-                      fullSnapshotAfter: { id: originalTargetRef.id, ...restoreData },
-                      editedBy: userName,
-                      editedById: actor.uid,
-                      editorRole: userRole,
-                      editedByRole: userRole,
-                      timestamp: firebase.firestore.FieldValue.serverTimestamp()
-                  });
-                  return originalTargetRef.id;
-              });
-          }
-
-          window.restoreRecord = async function(historyId) {
-              // Rules restrict history updates to the owner. The transaction below
-              // re-reads both the event and its target before making any write.
-              const actor = firebase.auth().currentUser;
-              if (!actor || actor.email !== 'f5h5d_q8@hotmail.com') {
-                  alert('الاستعادة متاحة للمالك فقط');
-                  return;
-              }
-              const previewItem = allHistory.find(h => h.id === historyId);
-              if (!previewItem) { alert('⚠️ لم يتم إيجاد السجل'); return; }
-              if (!isRestorable(previewItem)) { alert('⚠️ هذا السجل غير قابل للاستعادة'); return; }
-              const snap = previewItem.fullSnapshot;
-              const amountTxt = snap.amount !== undefined ? parseFloat(snap.amount).toFixed(3) + ' د.ك' : '';
-              const desc = snap.description || snap.type || previewItem.description || '';
-              const refNum = snap.refNum || previewItem.refNum || '';
-              const collName = restoreCollectionMap[previewItem.recordType];
-              if (!collName) { alert('⚠️ نوع غير مدعوم'); return; }
-              const msg = '♻️ استعادة سجل محذوف:\n\nالنوع: ' + getRecordTypeMeta(previewItem.recordType).label + '\n' +
-                  (refNum ? 'المرجع: ' + refNum + '\n' : '') +
-                  (amountTxt ? 'المبلغ: ' + amountTxt + '\n' : '') +
-                  (desc ? 'الوصف: ' + desc + '\n' : '') +
-                  'تاريخ الحذف: ' + (previewItem.timestamp?.toDate ? previewItem.timestamp.toDate().toLocaleString('ar-EG') : '') +
-                  '\n\nهل تريد استعادة هذا السجل إلى ' + collName + '؟';
-              if (!confirm(msg)) return;
-              try {
-                  const userName = localStorage.getItem('userName') || 'غير محدد';
-                  const userRole = localStorage.getItem('userRole') || 'admin';
-                  const newRecordId = await commitDeletedRecordRestore(
-                      historyId, collName, actor, userName, userRole);
-                  alert('✅ تم استعادة السجل بنجاح\nمعرّف السجل الأصلي: ' + newRecordId);
-                  await loadHistory();
-              } catch (e) {
-                  console.error('❌ خطأ في الاستعادة:', e);
-                  alert('حدث خطأ في الاستعادة: ' + e.message);
-              }
-          };
-
-          function displayHistory() {
-            const tbody=document.getElementById('historyTableBody'), mobile=document.getElementById('mobileHistoryCards');
-            tbody.replaceChildren();mobile.replaceChildren();
-            totalPages=Math.ceil(filteredHistory.length/itemsPerPage);
-            const start=(currentPage-1)*itemsPerPage, end=Math.min(start+itemsPerPage,filteredHistory.length);
-            for(const item of filteredHistory.slice(start,end)){
-                for(const target of [tbody,mobile]){
-                    const wrapper=document.createElement(target===tbody?'tr':'div');
-                    const cell=target===tbody?document.createElement('td'):wrapper;
-                    if(target===tbody){cell.colSpan=11;wrapper.appendChild(cell);}
-                    cell.innerHTML=AuditHistory.renderEvent(item,allHistory);
-                    if(isRestorable(item)){const button=document.createElement('button');button.textContent='♻️ استعادة';button.onclick=()=>restoreRecord(item.id);cell.appendChild(button);}
-                    target.appendChild(wrapper);
-                }
-            }
-            if(!filteredHistory.length){tbody.innerHTML='<tr><td colspan="11">لا توجد سجلات تطابق البحث</td></tr>';mobile.textContent='لا توجد سجلات تطابق البحث';}
-            updatePagination(filteredHistory.length?start+1:0,end,filteredHistory.length);
-        }
-          function legacyDisplayHistory() {
-            return displayHistory();
-            const tbody = document.getElementById('historyTableBody');
-            const mobileContainer = document.getElementById('mobileHistoryCards');
-
-            if (filteredHistory.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="11" class="no-data">📭 لا توجد سجلات تطابق البحث</td></tr>';
-                mobileContainer.innerHTML = '<div class="no-data">📭 لا توجد سجلات تطابق البحث</div>';
-                updatePagination(0, 0, 0);
+        async function restoreRecord(item) {
+            const actor = firebase.auth().currentUser;
+            if (!actor || actor.email !== 'f5h5d_q8@hotmail.com') {
+                alert('الاستعادة متاحة للمالك فقط');
                 return;
             }
-
-            totalPages = Math.ceil(filteredHistory.length / itemsPerPage);
-            const startIndex = (currentPage - 1) * itemsPerPage;
-            const endIndex = Math.min(startIndex + itemsPerPage, filteredHistory.length);
-            const pageData = filteredHistory.slice(startIndex, endIndex);
-
-            tbody.innerHTML = '';
-            mobileContainer.innerHTML = '';
-
-            pageData.forEach((item, idx) => {
-                const rowNum = startIndex + idx + 1;
-
-                // نوع العملية
-                  const __actLabel = getActionLabel(item.action);
-                  const __actCls = (item.action === 'delete' || item.action === 'permanentDelete') ? 'action-delete'
-                                : item.action === 'restore' ? 'action-restore'
-                                : (item.action === 'newContract' || item.action === 'endContract' || item.action === 'archive') ? 'action-special'
-                                : 'action-edit';
-                  const actionBadge = `<span class="action-badge ${__actCls}">${__actLabel}</span>`;
-
-                // نوع السجل
-                  const __rtMeta = getRecordTypeMeta(item.recordType);
-                  const typeBadge = `<span class="record-type-badge ${__rtMeta.cls}" style="background:${__rtMeta.color}20;color:${__rtMeta.color};border:1px solid ${__rtMeta.color}55;">${__rtMeta.label}</span>`;
-
-                // الرقم المرجعي
-                const refNum = item.refNum
-                    ? `<span class="ref-num-badge">${item.refNum}</span>`
-                    : '<span style="color:#ccc;">—</span>';
-
-                // الوصف / السائق
-                const desc = item.driverName
-                    ? `<span style="color:#2e7d32;font-weight:600;">👤 ${item.driverName}</span>`
-                    : (item.description
-                        ? `<span class="desc-cell">${item.description}</span>`
-                        : '<span style="color:#ccc;">—</span>');
-
-                // الحقل والتغيير
-                let fieldCell = '—';
-                let changeCell = '—';
-                if (item.action === 'edit' || Array.isArray(item.changes)) {
-                    const firstChange = Array.isArray(item.changes) && item.changes.length ? item.changes[0] : item;
-                    fieldCell = firstChange.fieldLabel || firstChange.field || '—';
-                    if (item.changes?.length > 1) fieldCell += ` (+${item.changes.length - 1})`;
-                    const oldVal = firstChange.oldValue ?? '—';
-                    const newVal = firstChange.newValue ?? '—';
-                    changeCell = `<span class="old-value">${oldVal}</span><span class="value-arrow">←</span><span class="new-value">${newVal}</span>`;
-                } else if (item.action === 'delete') {
-                    fieldCell = '<span style="color:#f44336;">حذف كامل</span>';
-                    const snap = item.fullSnapshot || {};
-                    if (snap.amount !== undefined) {
-                        changeCell = `<span class="old-value">${parseFloat(snap.amount||0).toFixed(3)} د.ك</span>`;
-                    } else {
-                        changeCell = '<span style="color:#f44336;">تم الحذف</span>';
-                    }
-                }
-
-                // المستخدم
-                const roleText = '(' + ({ admin: 'مدير', owner: 'مالك', accountant: 'محاسب', driver: 'سائق' }[item.editedByRole] || item.editedByRole || 'دور غير محدد') + ')';
-                const userCell = `${item.editedBy || 'غير محدد'} <span style="color:#999;font-size:11px;">${roleText}</span>`;
-
-                // الوقت
-                const timestamp = item.timestamp?.toDate
-                    ? item.timestamp.toDate().toLocaleString('ar-EG')
-                    : 'غير محدد';
-
-                // السبب
-                const reason = item.action === 'delete'
-                    ? (item.deleteReason || item.editReason || '')
-                    : (item.editReason || '');
-                const reasonCell = reason
-                    ? `<span class="reason-cell">💬 ${reason}</span>`
-                    : '<span style="color:#ccc;">—</span>';
-
-                // صنف الصف
-                const rowClass = item.action === 'delete' ? 'row-delete' : 'row-edit';
-
-                // ======== صف الجدول ========
-                const tr = document.createElement('tr');
-                tr.className = rowClass;
-                tr.innerHTML = `
-                    <td style="color:#999;font-size:12px;">${rowNum}</td>
-                    <td>${actionBadge}</td>
-                    <td>${typeBadge}</td>
-                    <td>${refNum}</td>
-                    <td>${desc}</td>
-                    <td style="font-size:12px;color:#555;">${fieldCell}</td>
-                    <td>${changeCell}</td>
-                    <td style="font-size:12px;">${userCell}</td>
-                    <td style="font-size:12px;color:#555;white-space:nowrap;">${timestamp}</td>
-                    <td>${reasonCell}</td>
-                    <td>
-                          <button class="btn-details" onclick="showDetails('${item.id}')">🔍 تفاصيل</button>
-                          ${isRestorable(item) ? `<button class="btn-restore" onclick="restoreRecord('${item.id}')" style="background:#22c55e;color:#fff;border:none;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:11px;margin-right:4px;">♻️ استعادة</button>` : ''}
-                          ${item.restoredAt ? '<span style="color:#22c55e;font-size:11px;font-weight:600;display:block;margin-top:4px;">✓ تمت الاستعادة</span>' : ''}
-                      </td>
-                `;
-                tbody.appendChild(tr);
-
-                // ======== بطاقة الهاتف ========
-                const cardDiv = document.createElement('div');
-                const cardClass = item.action === 'delete' ? 'card-delete' : 'card-edit';
-                cardDiv.className = `mobile-history-card ${cardClass}`;
-                cardDiv.innerHTML = `
-                    <div class="mhc-header">
-                        <div class="mhc-badges">
-                            ${actionBadge}
-                            ${typeBadge}
-                            ${item.refNum ? `<span class="ref-num-badge">${item.refNum}</span>` : ''}
-                        </div>
-                        <span class="mhc-time">${timestamp}</span>
-                    </div>
-                    <div class="mhc-body">
-                        <div class="mhc-field">
-                            <label>من قام بالعملية</label>
-                            <span>${item.editedBy || 'غير محدد'} <small style="color:#999;">${roleText}</small></span>
-                        </div>
-                        <div class="mhc-field">
-                            <label>الوصف / السائق</label>
-                            <span>${item.driverName || item.description || '—'}</span>
-                        </div>
-                        ${(item.action === 'edit' || Array.isArray(item.changes)) ? `
-                        <div class="mhc-field">
-                            <label>الحقل المعدَّل</label>
-                            <span>${item.fieldLabel || item.field || '—'}</span>
-                        </div>
-                        <div class="mhc-field">
-                            <label>التغيير</label>
-                            <span><span class="old-value">${item.oldValue ?? '—'}</span> ← <span class="new-value">${item.newValue ?? '—'}</span></span>
-                        </div>` : `
-                        <div class="mhc-field">
-                            <label>المبلغ المحذوف</label>
-                            <span style="color:#f44336;font-weight:700;">${item.fullSnapshot?.amount !== undefined ? parseFloat(item.fullSnapshot.amount||0).toFixed(3) + ' د.ك' : '—'}</span>
-                        </div>`}
-                    </div>
-                    <div class="mhc-footer">
-                        <span class="mhc-reason">${reason ? '💬 ' + reason : ''}</span>
-                        <button class="btn-details" onclick="showDetails('${item.id}')">🔍 تفاصيل</button>
-                    </div>
-                `;
-                mobileContainer.appendChild(cardDiv);
-            });
-
-            updatePagination(startIndex + 1, endIndex, filteredHistory.length);
-        }
-
-        // ======== تحديث معلومات الصفحات ========
-        function updatePagination(start, end, total) {
-            document.getElementById('paginationInfo').textContent =
-                total > 0 ? `عرض ${start} إلى ${end} من ${total} سجل` : 'لا توجد سجلات';
-            document.getElementById('prevPage').disabled = currentPage <= 1;
-            document.getElementById('nextPage').disabled = currentPage >= totalPages;
-            document.getElementById('pageNumbers').textContent = `صفحة ${currentPage} من ${totalPages || 1}`;
-        }
-
-        // ======== تغيير الصفحة ========
-        function changePage(direction) {
-            currentPage += direction;
-            if (currentPage < 1) currentPage = 1;
-            if (currentPage > totalPages) currentPage = totalPages;
-            displayHistory();
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-
-        // ======== تغيير عدد العناصر ========
-        function changeItemsPerPage() {
-            itemsPerPage = parseInt(document.getElementById('itemsPerPageSelect').value);
-            currentPage = 1;
-            displayHistory();
-        }
-
-        // ======== مسح الفلاتر ========
-        function clearFilters() {
-            for(const id of ['actorFilter','sourceFilter'])if(document.getElementById(id))document.getElementById(id).value='';
-            document.getElementById('searchText').value = '';
-            document.getElementById('actionFilter').value = '';
-            document.getElementById('recordTypeFilter').value = '';
-            document.getElementById('roleFilter').value = '';
-            document.getElementById('fromDate').value = '';
-            document.getElementById('toDate').value = '';
-            applyFilters();
-        }
-
-        // ======== عرض التفاصيل ========
-        function showDetails(historyId) {
-            const event=allHistory.find(h=>h.id===historyId);
-            if(!event)return;
-            document.getElementById('detailsModalTitle').textContent=AuditHistory.label(event.action);
-            document.getElementById('detailsModalBody').innerHTML=AuditHistory.renderEvent(event,allHistory);
-            document.getElementById('detailsModal').style.display='block';
-        }
-        function legacyShowDetails(historyId) {
-            return showDetails(historyId);
-            const item = allHistory.find(h => h.id === historyId);
-            if (!item) return;
-
-            const modal = document.getElementById('detailsModal');
-            const title = document.getElementById('detailsModalTitle');
-            const body = document.getElementById('detailsModalBody');
-
-            const actionLabel = getActionLabel(item.action);
-              const rtLabel = getRecordTypeMeta(item.recordType).label;
-
-            const timestamp = item.timestamp?.toDate
-                ? item.timestamp.toDate().toLocaleString('ar-EG')
-                : 'غير محدد';
-            const roleText = item.editedByRole === 'admin' ? 'مدير' : 'محاسب';
-            const reason = item.action === 'delete'
-                ? (item.deleteReason || item.editReason || '—')
-                : (item.editReason || '—');
-
-            title.textContent = `${actionLabel} — ${rtLabel}`;
-
-            let changeHtml = '';
-            if (Array.isArray(item.changes) || item.action === 'edit' || item.action === 'newContract' || item.action === 'endContract' || item.action === 'archive' || item.action === 'restore' || item.action === 'permanentDelete') {
-                  if (Array.isArray(item.changes) && item.changes.length > 0) {
-                      const rows = item.changes.map(c => `
-                          <div class="details-field" style="border-right:3px solid #fbbf24;padding-right:10px;">
-                              <div class="details-field-label">${c.fieldLabel || c.field}</div>
-                              <div class="details-field-value">
-                                  <span class="old-value" style="font-size:13px;">${c.oldValue ?? '—'}</span>
-                                  <span class="value-arrow" style="font-size:13px;"> ← </span>
-                                  <span class="new-value" style="font-size:13px;">${c.newValue ?? '—'}</span>
-                              </div>
-                          </div>`).join('');
-                      changeHtml = `<div style="background:#fffbeb;padding:12px;border-radius:8px;"><h4 style="margin:0 0 10px 0;color:#92400e;">📋 جميع التغييرات (${item.changes.length})</h4>${rows}</div>`;
-                  } else if (item.field || item.fieldLabel) {
-                      changeHtml = `
-                          <div class="details-field">
-                              <div class="details-field-label">الحقل المعدَّل</div>
-                              <div class="details-field-value">${item.fieldLabel || item.field || '—'}</div>
-                          </div>
-                          <div class="details-field">
-                              <div class="details-field-label">التغيير</div>
-                              <div class="details-field-value">
-                                  <span class="old-value" style="font-size:14px;">${item.oldValue ?? '—'}</span>
-                                  <span class="value-arrow" style="font-size:14px;"> ← </span>
-                                  <span class="new-value" style="font-size:14px;">${item.newValue ?? '—'}</span>
-                              </div>
-                          </div>`;
-                  }
-                  if (item.newContract) {
-                      const nc = item.newContract;
-                      changeHtml += `<div class="details-field" style="background:#f5f3ff;padding:12px;border-radius:8px;margin-top:10px;">
-                          <h4 style="margin:0 0 8px 0;color:#7c3aed;">📝 تفاصيل العقد الجديد</h4>
-                          <div>النوع: ${nc.type === 'daily' ? 'يومي' : 'شهري'} | الأجرة: ${(nc.rate||0).toFixed(3)} د.ك</div>
-                          <div>من: ${nc.startDate} إلى: ${nc.endDate}</div>
-                          <div>المرحَّل: ${Math.abs(nc.carryOver||0).toFixed(3)} د.ك (${nc.carryOverLabel||'—'})</div>
-                          <div>ديون قديمة: ${(nc.oldDebtsBefore||0).toFixed(3)} ← ${(nc.oldDebtsAfter||0).toFixed(3)}</div>
-                      </div>`;
-                  }
-                  if (item.endContractData) {
-                      const ec = item.endContractData;
-                      changeHtml += `<div class="details-field" style="background:#fef2f2;padding:12px;border-radius:8px;margin-top:10px;">
-                          <h4 style="margin:0 0 8px 0;color:#b91c1c;">🛑 تفاصيل إنهاء العقد</h4>
-                          <div>تاريخ الإيقاف الفعلي: ${ec.actualEndDate||'—'}</div>
-                          <div>الإيجار المتوقع: ${(ec.expectedRent||0).toFixed(3)} د.ك | المدفوع: ${(ec.paidRent||0).toFixed(3)} د.ك</div>
-                          <div>المرحَّل للديون: ${(ec.carryOver||0).toFixed(3)} د.ك</div>
-                          <div>السبب: ${ec.reason||'—'}</div>
-                      </div>`;
-                  }
-                  if (item.archiveData) {
-                      const ad = item.archiveData;
-                      changeHtml += `<div class="details-field" style="background:#f3f4f6;padding:12px;border-radius:8px;margin-top:10px;">
-                          <h4 style="margin:0 0 8px 0;color:#374151;">🗄️ تفاصيل الأرشفة</h4>
-                          <div>الرقم الوظيفي: ${ad.employeeNumber||'—'} | الهاتف: ${ad.phone||'—'}</div>
-                          <div>الدفعات المؤرشفة: ${ad.totalPayments||0} | المصروفات: ${ad.totalExpenses||0} | الإيرادات: ${ad.totalRevenues||0}</div>
-                      </div>`;
-                  }
-                  if (item.restoreData) {
-                      const rd = item.restoreData;
-                      changeHtml += `<div class="details-field" style="background:#f0fdf4;padding:12px;border-radius:8px;margin-top:10px;">
-                          <h4 style="margin:0 0 8px 0;color:#16a34a;">♻️ تفاصيل الاستعادة</h4>
-                          <div>الرقم الوظيفي: ${rd.employeeNumber||'—'}</div>
-                          <div>كان مؤرشفاً بواسطة: ${rd.wasArchivedBy||'—'}</div>
-                      </div>`;
-                  }
-                  if (item.permanentDeleteData) {
-                      const pd = item.permanentDeleteData;
-                      changeHtml += `<div class="details-field" style="background:#fee2e2;padding:12px;border-radius:8px;margin-top:10px;">
-                          <h4 style="margin:0 0 8px 0;color:#991b1b;">⚠️ تفاصيل الحذف النهائي</h4>
-                          <div>الرقم الوظيفي: ${pd.employeeNumber||'—'} | الهاتف: ${pd.phone||'—'}</div>
-                          <div>السجلات المنتمية المحذوفة: ${pd.orphanCount||0}</div>
-                      </div>`;
-                  }
-              }
-
-            // بناء لقطة البيانات
-            let snapshotHtml = '';
-            const snap = item.action === 'delete' ? (item.fullSnapshot || {}) : (item.fullSnapshotAfter || item.fullSnapshotBefore || {});
-            const snapLabel = item.action === 'delete' ? 'لقطة البيانات المحذوفة' : 'لقطة البيانات (بعد التعديل)';
-            const snapKeys = Object.keys(snap);
-            if (snapKeys.length > 0) {
-                const keyLabels = {
-                    amount: 'المبلغ', date: 'التاريخ', type: 'النوع',
-                    description: 'الوصف', notes: 'الملاحظات', bankAccount: 'الحساب البنكي',
-                    driverName: 'اسم السائق', paymentType: 'نوع الدفعة', contractType: 'نوع العقد',
-                    refNum: 'الرقم المرجعي', source: 'المصدر', createdAt: 'تاريخ الإنشاء'
-                };
-                const rows = snapKeys.map(k => {
-                    let val = snap[k];
-                    if (val === null || val === undefined) val = '—';
-                    if (typeof val === 'object' && val.toDate) val = val.toDate().toLocaleString('ar-EG');
-                    if (k === 'amount') val = parseFloat(val || 0).toFixed(3) + ' د.ك';
-                    const label = keyLabels[k] || k;
-                    return `<div class="snapshot-row"><span class="snapshot-key">${label}</span><span class="snapshot-val">${val}</span></div>`;
-                }).join('');
-                snapshotHtml = `
-                    <div class="details-snapshot">
-                        <h4>📦 ${snapLabel}</h4>
-                        ${rows}
-                    </div>
-                `;
-            }
-
-            // لقطة قبل التعديل (للتعديلات فقط)
-            let snapshotBeforeHtml = '';
-            if (item.fullSnapshotBefore) {
-                const sb = item.fullSnapshotBefore;
-                const sbKeys = Object.keys(sb);
-                if (sbKeys.length > 0) {
-                    const keyLabels = {
-                        amount: 'المبلغ', date: 'التاريخ', type: 'النوع',
-                        description: 'الوصف', notes: 'الملاحظات', bankAccount: 'الحساب البنكي',
-                        driverName: 'اسم السائق', paymentType: 'نوع الدفعة', contractType: 'نوع العقد',
-                        refNum: 'الرقم المرجعي', source: 'المصدر'
-                    };
-                    const rows = sbKeys.map(k => {
-                        let val = sb[k];
-                        if (val === null || val === undefined) val = '—';
-                        if (typeof val === 'object' && val.toDate) val = val.toDate().toLocaleString('ar-EG');
-                        if (k === 'amount') val = parseFloat(val || 0).toFixed(3) + ' د.ك';
-                        const label = keyLabels[k] || k;
-                        return `<div class="snapshot-row"><span class="snapshot-key">${label}</span><span class="snapshot-val" style="color:#c62828;">${val}</span></div>`;
-                    }).join('');
-                    snapshotBeforeHtml = `
-                        <div class="details-snapshot" style="margin-top:12px;border:1px solid #ffcdd2;">
-                            <h4 style="color:#c62828;">📦 لقطة البيانات (قبل التعديل)</h4>
-                            ${rows}
-                        </div>
-                    `;
-                }
-            }
-
-            body.innerHTML = `
-                <div class="details-grid">
-                    <div class="details-field">
-                        <div class="details-field-label">نوع العملية</div>
-                        <div class="details-field-value">${actionLabel}</div>
-                    </div>
-                    <div class="details-field">
-                        <div class="details-field-label">نوع السجل</div>
-                        <div class="details-field-value">${rtLabel}</div>
-                    </div>
-                    <div class="details-field">
-                        <div class="details-field-label">الرقم المرجعي</div>
-                        <div class="details-field-value">${item.refNum || '—'}</div>
-                    </div>
-                    <div class="details-field">
-                        <div class="details-field-label">الوصف / السائق</div>
-                        <div class="details-field-value">${item.driverName || item.description || '—'}</div>
-                    </div>
-                    <div class="details-field">
-                        <div class="details-field-label">من قام بالعملية</div>
-                        <div class="details-field-value">${item.editedBy || 'غير محدد'} <span style="color:#888;font-size:12px;">(${roleText})</span></div>
-                    </div>
-                    <div class="details-field">
-                        <div class="details-field-label">التاريخ والوقت</div>
-                        <div class="details-field-value">${timestamp}</div>
-                    </div>
-                    ${changeHtml}
-                    <div class="details-field" style="grid-column: 1 / -1;">
-                        <div class="details-field-label">السبب</div>
-                        <div class="details-field-value" style="color:#555;font-style:italic;">${reason}</div>
-                    </div>
-                </div>
-                ${snapshotBeforeHtml}
-                ${snapshotHtml}
-            `;
-
-            modal.style.display = 'block';
-        }
-
-        function closeDetailsModal(event) {
-            if (!event || event.target === document.getElementById('detailsModal')) {
-                document.getElementById('detailsModal').style.display = 'none';
+            if (!isRestorable(item)) { alert('هذا السجل غير قابل للاستعادة'); return; }
+            const collName = restoreCollectionMap[item.recordType];
+            if (!collName) return;
+            const reason = prompt('اكتب سبب الاستعادة (مطلوب):');
+            if (reason === null) return;
+            if (!reason.trim()) { alert('سبب الاستعادة مطلوب'); return; }
+            const snapshot = item.fullSnapshot;
+            const preview = 'النوع: ' + AuditHistory.label(item.recordType) +
+                '\nالوصف: ' + (snapshot.description || snapshot.type || item.description || 'غير محفوظ') +
+                '\nالمبلغ: ' + (snapshot.amount ?? 'غير محفوظ') +
+                '\nالسبب: ' + reason.trim() +
+                '\n\nهل تريد استعادة السجل المحذوف؟';
+            if (!confirm(preview)) return;
+            try {
+                await commitDeletedRecordRestore(item.id, collName, actor,
+                    localStorage.getItem('userName') || 'غير محدد',
+                    localStorage.getItem('userRole') || 'admin', reason);
+                alert('تمت الاستعادة بنجاح. أعد تحميل الصفحة لعرض الحدث الجديد.');
+                ledger.refreshItem(item.id);
+            } catch (error) {
+                alert('تعذرت الاستعادة: ' + error.message);
             }
         }
-
-        // تحميل البيانات عند فتح الصفحة
-        loadHistory();
+        const ledger = HistoryLedger.mount({
+            db, auth: firebase.auth(), audit: AuditHistory, document,
+            documentId: firebase.firestore.FieldPath.documentId(),
+            canRestore: item => firebase.auth().currentUser?.email === 'f5h5d_q8@hotmail.com' && isRestorable(item),
+            restore: restoreRecord
+        });
     </script>
 </body>
 </html>

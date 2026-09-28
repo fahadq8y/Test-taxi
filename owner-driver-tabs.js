@@ -88,9 +88,30 @@
   }
   function monitorRows(all, f={}, reviewDecision=()=> 'pending') {
     return all.filter(e=>matches(e,f,e.timestamp)&&
+      (!f.category||monitorCategory(e)===f.category)&&
       (!f.type||String(e.recordType||'')===f.type)&&
       (!f.role||eventRole(e)===f.role)&&
       (!f.decision||reviewDecision(e)===f.decision));
+  }
+  // Presentation grouping only: never infer a recorded financial delta.
+  function monitorCategory(e) {
+    const type=String(e.recordType||'').toLowerCase();
+    // Owner-private records are always nonfinancial, even if a promised amount changes.
+    if(e.privateOwnerEvent||/^owner(note|notes|followup|review|reviewhistory)$/.test(type))return 'nonfinancial';
+    const fields=(Array.isArray(e.changes)?e.changes:[]).map(c=>String(c.field||c.key||'').split('.')[0]);
+    const debtFields=new Set(['totalDebt','oldDebts','debt','remainingDebt','carryOver','debtBefore','debtAfter',
+      'oldDebtDetails','oldDebtItems','contractId','currentContractId','contracts','contractHistory',
+      'contractType','contractStartDate','contractEndDate','dailyRent','dailyWage','monthlyPayment',
+      'sealedPeriods','settlements','contractSettlements']);
+    const contractActions=new Set(['newcontract','endcontract','updatecontract','closecontract','settlement',
+      'settlecontract','duplicateclosure','duplicateendcontract','duplicate_closure','duplicate_end_contract']);
+    const explicitDebt=['debtBefore','debtAfter'].some(k=>num(e[k])!==null);
+    if(fields.some(f=>debtFields.has(f))||explicitDebt||['contract','contracts'].includes(type)||
+      contractActions.has(String(e.action||'').toLowerCase()))return 'debt';
+    if(['payment','payments','driverpayment','driverpayments'].includes(type))return 'payments';
+    if(['revenue','revenues','expense','expenses'].includes(type))return 'operations';
+    // Transfers and unknown records are not treated as income based on an amount field.
+    return 'nonfinancial';
   }
   function applyRecentSnapshot(eventMap, history, snapshot) {
     const cache=new Map(history.map(e=>[e.id,e]));
@@ -173,7 +194,7 @@
     });
     return committed;
   }
-  const core = {driverIds, deltas, matches, date, eventRole, monitorRows, applyRecentSnapshot,
+  const core = {driverIds, deltas, matches, date, eventRole, monitorRows, monitorCategory, applyRecentSnapshot,
     byteSize,privateEventsFromNotes,mergePrivateEvents,privateMutationPlan,commitPrivateMutation,PRIVATE_LIMIT_BYTES};
   root.OwnerAuditCore = core;
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
@@ -185,7 +206,7 @@
     return {uid:u.uid, email:u.email, role:'owner'};
   }
   const reviewKey = id => '__owner_review_v1__' + encodeURIComponent(id);
-  const reviewLabels = {pending:'لم تتم المراجعة',review:'للمراجعة',defer:'مؤجل',ignore:'متجاهل',approved:'تمت المراجعة'};
+  const reviewLabels = {pending:'لم تتم المراجعة',review:'للمراجعة',clarification:'يحتاج توضيح',defer:'مؤجل',ignore:'متجاهل',approved:'تمت المراجعة'};
   root.OwnerReviewStore = {
     async load(id) {
       owner();
@@ -215,7 +236,8 @@
   };
 
   const state = {id:null, tab:'summary', filters:{}, cursor:null, complete:false, busy:false, error:'', events:new Map(), open:new Set()};
-  const monitor = {q:'',from:'',to:'',action:'',type:'',role:'',actor:'',source:'',decision:''};
+  const monitor = {q:'',from:'',to:'',action:'',type:'',role:'',actor:'',source:'',decision:'',category:''};
+  const categories={debt:'تغييرات الديون والعقود',payments:'دفعات وتحصيل',operations:'إيرادات ومصروفات',nonfinancial:'عمليات غير مالية'};
   const reviews = new Map();
   let historyUnsubscribe=null, recentHistoryUnsubscribe=null, historyGeneration=0;
   const sources = () => ({payments:gPayments,expenses:gExpenses,revenues:gRevenues});
@@ -230,9 +252,7 @@
   const filters = tab => state.filters[tab] || (state.filters[tab] = {q:'',from:'',to:'',action:''});
   const raw = (label, value) => `<details><summary>${esc(label)}</summary><pre class="od-json">${esc(text(value))}</pre></details>`;
   function eventHtml(e) {
-    const role=e.editedByRole||e.actorRole||e.actor?.role;
-    const reason=e.editReason||e.deleteReason||e.reason||e.note||e.endContractData?.reason;
-    return `<details class="card od-event" data-event="${esc(e.id)}"${state.open.has(e.id)?' open':''}><summary><strong>${esc(label(e.action))} · ${esc(label(e.recordType))}</strong><span class="od-event-meta">المحرر: ${esc(e.editedBy||'غير مسجل')} · الدور: ${esc(label(role))} · الوقت: ${esc(date(e.timestamp)?.toLocaleString('ar-KW')||'غير مسجل')} · المصدر: ${esc(e.source||'غير مسجل')} · السبب: ${esc(reason||'غير مسجل')} · ${esc(reviewLabels[reviews.get(e.id)?.decision]||reviewLabels.pending)}</span></summary>${root.AuditHistory.renderEvent(e,events())}<button class="btn outline od-review" data-id="${esc(e.id)}">قرار المراجعة وسجل القرارات</button><div class="od-review-box" aria-live="polite"></div></details>`;
+    return `<details class="card od-event" data-event="${esc(e.id)}"${state.open.has(e.id)?' open':''}><summary><strong>${esc(label(e.action))} · ${esc(label(e.recordType))}</strong><span class="od-event-meta">${esc(e.editedBy||'محرر غير مسجل')} · ${esc(date(e.timestamp)?.toLocaleString('ar-KW')||'وقت غير مسجل')} · ${esc(reviewLabels[reviews.get(e.id)?.decision]||reviewLabels.pending)}</span></summary>${root.AuditHistory.renderEvent(e,events())}<button class="btn outline od-review" data-id="${esc(e.id)}">قرار المراجعة وسجل القرارات</button><div class="od-review-box" aria-live="polite"></div></details>`;
   }
   function tools(tab) {
     const f=filters(tab);
@@ -338,6 +358,14 @@
       host.addEventListener('toggle',e=>{if(e.target.matches('.od-event')){if(e.target.open)state.open.add(e.target.dataset.event);else state.open.delete(e.target.dataset.event);}},true);
     }
     const all=events(), role=eventRole;
+    if(!host.querySelector('[data-monitor-filter="category"]')) {
+      const node=document.createElement('label');node.textContent='فئة العملية';
+      const select=document.createElement('select');select.dataset.monitorFilter='category';
+      select.innerHTML='<option value="">كل الفئات</option>'+Object.entries(categories).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+      node.append(select);host.querySelector('.od-filters').prepend(node);
+      const summary=document.createElement('div');summary.className='od-category-summary';summary.setAttribute('aria-label','ملخص فئات السجل المحمل');host.querySelector('.card').append(summary);
+    }
+    host.querySelector('.od-category-summary').textContent='تصنيف لعدد الأحداث المحملة، وليس إجماليات مالية محسوبة. الأولوية: حقول الدين والعقود، ثم دفعات السائقين، ثم الإيرادات والمصروفات، ثم غير المالي. الملاحظات الخاصة غير مالية؛ التحويلات ليست إيراداً. '+Object.entries(categories).map(([k,v])=>`${v}: ${all.filter(e=>monitorCategory(e)===k).length}`).join(' · ');
     for(const k of ['actor','source']) if(!host.querySelector(`[data-monitor-filter="${k}"]`)) {
       const node=document.createElement('label');node.textContent=k==='actor'?'هوية المحرر':'صفحة المصدر';
       const select=document.createElement('select');select.dataset.monitorFilter=k;node.appendChild(select);host.querySelector('.od-filters').appendChild(node);
@@ -345,7 +373,7 @@
     for(const [k,get] of [['action',e=>String(e.action||'')],['type',e=>String(e.recordType||'')],['role',role],['actor',e=>String(e.editedById||e.editedBy||'')],['source',e=>String(e.source||'')]]) {
       const select=host.querySelector(`[data-monitor-filter="${k}"]`);
       const values=[...new Set([...all.map(get),monitor[k]])].filter(Boolean).sort();
-      select.innerHTML='<option value="">الكل</option>'+values.map(v=>`<option value="${esc(v)}"${v===monitor[k]?' selected':''}>${esc(label(v))}</option>`).join('');
+      select.innerHTML='<option value="">الكل</option>'+values.map(v=>`<option value="${esc(v)}"${v===monitor[k]?' selected':''}>${esc(k==='actor'||k==='source'?v:label(v))}</option>`).join('');
     }
     const rows=monitorRows(all,monitor,e=>reviews.get(e.id)?.decision||'pending');
     const results=host.querySelector('#od-monitor-results');
@@ -402,6 +430,15 @@
   }
   root.OwnerDriverTabs = {
     loadMore, refresh:renderData, renderMonitor,
+    openSource(tab,recordId) {
+      if(!['payments','contracts','audit','movements'].includes(tab))return;
+      filters(tab).q=recordId||'';
+      const input=document.querySelector('#od-'+tab+' [data-filter="q"]');
+      if(input)input.value=recordId||'';
+      document.getElementById('od-tab-'+tab)?.click();
+      renderPanel(tab);
+      document.getElementById('od-tab-'+tab)?.focus();
+    },
     mount(id) {
       state.id=id;state.tab='summary';state.filters={};state.open.clear();
       const box=document.getElementById('modalContent');
@@ -443,6 +480,7 @@
         box.addEventListener('toggle',e=>{if(e.target.matches('.od-event')){if(e.target.open)state.open.add(e.target.dataset.event);else state.open.delete(e.target.dataset.event);}},true);
       }
       box.onclick=handleClick;
+      root.OwnerBalanceProvenance?.mount(id);
       renderData();
       if(!state.cursor&&!state.complete)loadMore();
     }

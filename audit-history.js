@@ -42,7 +42,8 @@
         permissions:'الصلاحيات',role:'الدور',email:'البريد',owner:'المالك',admin:'المدير',accountant:'المحاسب',
         active:'نشط',createdAt:'وقت الإنشاء',updatedAt:'وقت التحديث',timestamp:'وقت العملية',isArchived:'مؤرشف',
         dailyWage:'الأجرة اليومية',monthlyPayment:'الأجرة الشهرية',startDate:'البداية',endDate:'النهاية',reason:'السبب',
-        fullSnapshotBefore:'لقطة قبل العملية',fullSnapshotAfter:'لقطة بعد العملية',fullSnapshot:'لقطة محفوظة (مرحلتها غير محددة)'
+        fullSnapshotBefore:'لقطة قبل العملية',fullSnapshotAfter:'لقطة بعد العملية',fullSnapshot:'لقطة محفوظة (مرحلتها غير محددة)',
+        debtBefore:'الدين قبل العملية',debtAfter:'الدين بعد العملية'
     };
     const escape = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const missing = v => v == null || String(v).trim() === '' || /^(unknown|unset|undefined|null|n\/a)$/i.test(String(v).trim());
@@ -83,6 +84,42 @@
         if(before!==null&&after!==null)result.push({field:'debtBefore → debtAfter',kind:'debt',value:after-before});
         return result;
     }
+    const moneyFields = new Set(['amount','totalDebt','oldDebts','debt','remainingDebt','carryOver','debtBefore','debtAfter','promisedAmount','dailyWage','monthlyPayment']);
+    const financialTypes = new Set(['payment','payments','driverPayment','driverPayments','expense','expenses','revenue','revenues','contract','contracts','oldDebts','settlement']);
+    const moneyLabel = (e, field, change) => {
+        if (field !== 'amount') return `${label(field)} — التغير المسجل`;
+        // A driver payment may be a company charge, transfer, or debt adjustment.
+        // Record type alone never proves incoming cash.
+        const transfer = /transfer|تحويل/i.test([e.action,e.type,e.description,e.allocationKind,
+            e.fullSnapshotBefore?.type,e.fullSnapshotAfter?.type,e.source,
+            change.oldValue?.type,change.newValue?.type].filter(v=>typeof v === 'string').join(' ')) ||
+            (e.changes || []).some(c=>/transfer|تحويل/i.test(c.field || '') ||
+                c.field === 'type' && /transfer|تحويل/i.test([c.oldValue,c.newValue].filter(v=>typeof v === 'string').join(' ')));
+        if (!transfer && /^(revenue|revenues)$/.test(e.recordType || '') &&
+            change.oldValue !== undefined && change.newValue !== undefined) {
+            return 'الإيراد المسجل (ليس فرق الدين)';
+        }
+        return 'مبلغ العملية المسجل (ليس فرق الدين)';
+    };
+    function isTechnical(field) {
+        return String(field || '').split('.').some(part =>
+            /(?:^id$|id$|^uid$|uid$|^refNum$|^operationId$|^correlationId$|^batchId$|^transactionId$|^requestId$|^allocations$|^allocationKind$|^obligationId$|^createdAt$|^updatedAt$|^timestamp$)/i.test(part));
+    }
+    function changeTable(rows) {
+        return `<table><thead><tr><th>الحقل</th><th>قبل</th><th>بعد</th></tr></thead><tbody>${rows.map(c=>`<tr><th>${escape(String(c.field||'القيمة').split('.').map(label).join(' / '))}</th><td data-audit-label="قبل">${structured(c.oldValue)}</td><td data-audit-label="بعد">${structured(c.newValue)}</td></tr>`).join('')}</tbody></table>`;
+    }
+    function impact(e, rows) {
+        const numbers = rows.filter(c=>['amount','totalDebt','oldDebts','debt','remainingDebt','carryOver'].includes(c.field));
+        const numeric = v => (typeof v === 'number' || typeof v === 'string' && v.trim() !== '') && Number.isFinite(Number(v)) ? Number(v) : null;
+        const parts = numbers.map(c => {
+            const before=numeric(c.oldValue), after=numeric(c.newValue);
+            const delta=before === null || after === null ? 'الفرق غير معروف' : `الفرق ${escape(String(after-before))}`;
+            return `${escape(moneyLabel(e,c.field,c))}: ${delta}`;
+        });
+        const before=numeric(e.debtBefore), after=numeric(e.debtAfter);
+        if (before !== null && after !== null) parts.push(`فرق الدين المسجل صراحةً: ${escape(String(after-before))}`);
+        return parts.length ? parts.join(' · ') : 'لا يوجد فرق مالي قابل للحساب من قيم قبل/بعد المحفوظة؛ لا يُستنتج الدين من المبلغ.';
+    }
     function ensureDisplayStyle() {
         if (typeof document === 'undefined' || document.getElementById('audit-history-display-style')) return;
         const style=document.createElement('style');
@@ -95,6 +132,9 @@
           .audit-history-event pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
           .audit-history-event dl{max-width:100%;margin-inline:0}
           .audit-history-event dd{margin-inline-start:12px;margin-inline-end:0}
+          .audit-history-event .audit-history-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+          .audit-history-event .audit-history-badges span{border:1px solid #8793a3;border-radius:999px;padding:3px 10px;font-size:.9em}
+          .audit-history-event details{margin-block:8px}
           @media(max-width:600px){
             .audit-history-event table,.audit-history-event tbody,.audit-history-event tr,.audit-history-event th,.audit-history-event td{display:block;width:100%;max-width:100%}
             .audit-history-event thead{display:none}
@@ -106,18 +146,30 @@
     function renderEvent(data, all=[]) {
         ensureDisplayStyle();
         const e=normalize(data), rows=comparison(e);
+        // A one-sided whole-record snapshot is evidence, not a concise field change.
+        // Its full contents remain available in the collapsed snapshot below.
+        const visible=rows.filter(c=>c.field || (typeof c.oldValue !== 'object' && typeof c.newValue !== 'object'));
+        const primary=visible.filter(c=>!isTechnical(c.field)), technical=visible.filter(c=>isTechnical(c.field));
+        const hasBefore=e.fullSnapshotBefore !== undefined, hasAfter=e.fullSnapshotAfter !== undefined;
+        const hasValues=rows.some(c=>c.oldValue !== undefined || c.newValue !== undefined);
+        const financial=financialTypes.has(e.recordType) || rows.some(c=>moneyFields.has(String(c.field).split('.').pop())) ||
+            e.debtBefore !== undefined || e.debtAfter !== undefined;
+        const snapshotEvidence=hasBefore || hasAfter
+            ? `لقطات تاريخية محفوظة: ${hasBefore?'قبل':'قبل غير متاح'} / ${hasAfter?'بعد':'بعد غير متاح'}`
+            : hasValues ? 'قيم تغيير محفوظة؛ اللقطات التاريخية غير متاحة' : 'الدليل التاريخي قبل/بعد غير متاح';
+        const currentEvidence=data.currentSnapshot !== undefined || data.currentData !== undefined
+            ? 'قيمة حالية مرفقة؛ ليست رصيداً تاريخياً' : 'القيمة الحالية غير مرفقة';
+        const driver=e.driverName||e.fullSnapshotBefore?.driverName||e.fullSnapshotAfter?.driverName;
         return `<section class="audit-history-event"><h4 id="audit-${escape(encodeURIComponent(e.id||''))}">${escape(label(e.action))} · ${escape(label(e.recordType))}</h4>
+        <div class="audit-history-badges"><span>${financial?'عملية مالية':'عملية غير مالية'}</span><span>${escape(snapshotEvidence)}</span><span>${escape(currentEvidence)}</span></div>
         <div class="audit-history-facts">
-          <p><strong>المحرر:</strong> ${escape(e.editedBy||'غير مسجل')} · <strong>UID:</strong> ${escape(e.editedById||'غير مسجل')} · <strong>الدور وقت التسجيل:</strong> ${escape(label(e.editedByRole))}</p>
-          <p><strong>وقت العملية:</strong> ${escape(date(e.timestamp)?.toLocaleString('ar-KW')||'غير مسجل')}</p>
-          <p><strong>المصدر:</strong> ${escape(e.source||'غير مسجل')} · <strong>نوع السجل:</strong> ${escape(label(e.recordType))} · <strong>مرجع السجل:</strong> ${escape(e.recordId||'غير مسجل')}</p>
-          <p><strong>السبب:</strong> ${escape(e.editReason||'غير مسجل')}</p>
+          <p><strong>من:</strong> ${escape(e.editedBy||'غير مسجل')} · <strong>ماذا:</strong> ${escape(label(e.action))} ${escape(label(e.recordType))} · <strong>السائق:</strong> ${escape(driver||'غير مسجل')}</p>
+          <p><strong>متى:</strong> ${escape(date(e.timestamp)?.toLocaleString('ar-KW')||'غير مسجل')} · <strong>السبب:</strong> ${escape(e.editReason||'غير مسجل')}</p>
         </div>
-        <p>السائق: ${escape(e.driverId||'غير مسجل')} · الحدث: ${escape(e.id||'غير مسجل')}</p>
-        <p>${escape(e.actorIdentityVerification||'التحقق من الهوية غير مسجل؛ UID وحده لا يثبت ملكية السائق')}</p>
-        <p>فرق المبلغ لا يمثل فرق الدين. القيم التاريخية غير المحفوظة معروضة صراحةً كغير معروفة ولا تُستنتج من القيمة الحالية.</p>
-        <p>${deltas(e).map(d=>escape((d.kind==='amount'?'فرق مبلغ (ليس فرق الدين)':'فرق دين مسجل')+': '+d.value)).join(' · ')||'فرق مالي غير معروف'}</p>
-        <table><thead><tr><th>الحقل</th><th>قبل</th><th>بعد</th></tr></thead><tbody>${rows.length?rows.map(c=>`<tr><th>${escape(c.field.split('.').map(label).join(' / '))}</th><td data-audit-label="قبل">${structured(c.oldValue)}</td><td data-audit-label="بعد">${structured(c.newValue)}</td></tr>`).join(''):'<tr><th>القيم التاريخية</th><td data-audit-label="قبل"><em>غير معروف — لم يُحفظ</em></td><td data-audit-label="بعد"><em>غير معروف — لم يُحفظ</em></td></tr>'}</tbody></table>
+        ${financial?`<p><strong>الأثر المالي المثبت:</strong> ${impact(e,rows)}</p>`:''}
+        ${primary.length?changeTable(primary):'<p>قبل / بعد: لا توجد حقول تغيير موجزة محفوظة؛ الجانب غير المحفوظ غير معروف. راجع اللقطات المحفوظة إن وجدت.</p>'}
+        ${technical.length?`<details><summary>حقول تقنية ومراجع (${technical.length})</summary>${changeTable(technical)}</details>`:''}
+        <details><summary>معلومات التدقيق والمراجع</summary><p>UID: ${escape(e.editedById||'غير مسجل')} · الدور: ${escape(label(e.editedByRole))} · المصدر: ${escape(e.source||'غير مسجل')}</p><p>مرجع السائق: ${escape(e.driverId||'غير مسجل')} · مرجع السجل: ${escape(e.recordId||'غير مسجل')} · الحدث: ${escape(e.id||'غير مسجل')}</p><p>${escape(e.actorIdentityVerification||'التحقق من الهوية غير مسجل؛ UID وحده لا يثبت ملكية السائق')}</p></details>
         ${['fullSnapshotBefore','fullSnapshotAfter','fullSnapshot'].filter(k=>e[k]!==undefined).map(k=>`<details><summary>${escape(label(k))}</summary>${structured(e[k])}</details>`).join('')}
         <details><summary>سلسلة الأحداث المرتبطة ضمن المحمّل فقط (${related(e,all).length})</summary>${related(e,all).map(x=>`<p><a href="#audit-${escape(encodeURIComponent(x.id||''))}">${escape(x.id)}</a> · ${escape(label(x.action))} · ${escape(date(x.timestamp)?.toLocaleString('ar-KW')||'وقت غير مسجل')}</p>`).join('')}</details>
         <details><summary>الدليل الكامل المحفوظ</summary><pre>${escape(JSON.stringify(data,null,2))}</pre></details></section>`;
