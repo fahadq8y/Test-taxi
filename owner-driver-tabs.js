@@ -252,7 +252,7 @@
   const filters = tab => state.filters[tab] || (state.filters[tab] = {q:'',from:'',to:'',action:''});
   const raw = (label, value) => `<details><summary>${esc(label)}</summary><pre class="od-json">${esc(text(value))}</pre></details>`;
   function eventHtml(e) {
-    return `<details class="card od-event" data-event="${esc(e.id)}"${state.open.has(e.id)?' open':''}><summary><strong>${esc(label(e.action))} · ${esc(label(e.recordType))}</strong><span class="od-event-meta">${esc(e.editedBy||'محرر غير مسجل')} · ${esc(date(e.timestamp)?.toLocaleString('ar-KW')||'وقت غير مسجل')} · ${esc(reviewLabels[reviews.get(e.id)?.decision]||reviewLabels.pending)}</span></summary>${root.AuditHistory.renderEvent(e,events())}<button class="btn outline od-review" data-id="${esc(e.id)}">قرار المراجعة وسجل القرارات</button><div class="od-review-box" aria-live="polite"></div></details>`;
+    return `<details class="card od-event" data-event="${esc(e.id)}"${state.open.has(e.id)?' open':''}><summary><strong>${esc(root.AuditHistory.operationSummary(e).title)}</strong><span class="od-event-meta">${esc(e.editedBy||'محرر غير مسجل')} · ${esc(date(e.timestamp)?.toLocaleString('ar-KW',{timeZone:'Asia/Kuwait'})||'وقت غير مسجل')} · ${esc(reviewLabels[reviews.get(e.id)?.decision]||reviewLabels.pending)}</span></summary>${root.AuditHistory.renderEvent(e,events())}<button class="btn outline od-review" data-id="${esc(e.id)}">مراجعة العملية / طلب توضيح</button><div class="od-review-box" aria-live="polite"></div></details>`;
   }
   function tools(tab) {
     const f=filters(tab);

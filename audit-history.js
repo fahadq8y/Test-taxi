@@ -143,6 +143,46 @@
           }`;
         document.head.appendChild(style);
     }
+    function operationSummary(data) {
+        const e=normalize(data);
+        const creating=['create','add'].includes(e.action);
+        const removing=['delete','permanentDelete','void'].includes(e.action);
+        const restoring=['restore','unarchive','reversal'].includes(e.action);
+        const snapshot=(removing?e.fullSnapshotBefore:e.fullSnapshotAfter)||e.fullSnapshot||{};
+        const finite=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
+        const amountChange=comparison(e).find(c=>c.field==='amount');
+        const amount=snapshot.amount ?? amountChange?.newValue;
+        const money=v=>Number(v).toLocaleString('ar-KW',{maximumFractionDigits:3})+' د.ك';
+        const nouns={expense:'مصروف',revenue:'إيراد',driverPayment:'دفعة سائق',payment:'دفعة',driver:'بيانات سائق',contract:'عقد',user:'بيانات مستخدم'};
+        const noun=nouns[e.recordType]||'سجل';
+        const verb=creating?'إضافة':removing?(e.action==='void'?'إلغاء':'حذف'):restoring?(e.action==='reversal'?'تراجع موثق عن تغيير':'استرجاع'):'تعديل';
+        const title=`${verb} ${noun}${creating?' جديد':''}${finite(amount)?' — '+money(amount):''}`;
+        const facts=[];
+        for(const [name,value] of [['السائق',e.driverName||snapshot.driverName],['التصنيف',snapshot.type],['الوصف',snapshot.description||e.description],['رقم السند',snapshot.refNum||e.refNum]]) {
+            if(value!==undefined&&value!==null&&String(value).trim())facts.push({name,value:String(value)});
+        }
+        const changes=creating||removing||restoring?[]:comparison(e).filter(c=>
+            c.field&&!isTechnical(c.field)&&!/(password|secret|token|credential)/i.test(c.field)&&
+            (c.oldValue==null||typeof c.oldValue!=='object')&&(c.newValue==null||typeof c.newValue!=='object'));
+        let effect='';
+        if(creating&&finite(amount)&&['expense','revenue'].includes(e.recordType)) {
+            effect=/تحويل/.test(String(snapshot.type||''))?'سُجلت حركة تحويل؛ ليست إيراداً جديداً.':
+                `سُجل ${noun} بقيمة ${money(amount)}. هذا السجل وحده لا يثبت تنفيذ الحركة في البنك.`;
+        }
+        const hint=creating&&e.recordType==='expense'&&/إيداع|ايداع/.test(String(snapshot.description||e.description||''))?
+            'للمراجعة: الوصف وحده لا يوضح هل المبلغ رسوم إيداع أو مبلغاً لغرض آخر؛ يمكن طلب توضيح.':'';
+        return {title,facts,changes,effect,hint,creating,removing,restoring};
+    }
+    function operationBody(data, owner=false) {
+        const e=normalize(data),s=operationSummary(e);
+        return `${s.facts.map(f=>`<p><strong>${escape(f.name)}:</strong> ${escape(f.value)}</p>`).join('')}
+        ${s.changes.slice(0,8).map(c=>`<p><strong>${escape(label(c.field))}:</strong> من ${structured(c.oldValue)} إلى ${structured(c.newValue)}</p>`).join('')}
+        ${s.changes.length>8?`<details><summary>عرض بقية التغييرات (${s.changes.length-8})</summary>${changeTable(s.changes.slice(8))}</details>`:''}
+        ${!s.creating&&!s.removing&&!s.restoring&&!s.changes.length?'<p>تفاصيل الحقول التي تغيّرت غير محفوظة بشكل منفصل.</p>':''}
+        ${e.editReason?`<p><strong>السبب:</strong> ${escape(e.editReason)}</p>`:!s.creating?'<p>السبب: لم يُسجّل سبب.</p>':''}
+        ${owner&&s.effect?`<p><strong>الأثر المسجّل:</strong> ${escape(s.effect)}</p>`:''}
+        ${owner&&s.hint?`<p>${escape(s.hint)}</p>`:''}`;
+    }
     function renderEvent(data, all=[]) {
         ensureDisplayStyle();
         const e=normalize(data), rows=comparison(e);
@@ -160,7 +200,9 @@
         const currentEvidence=data.currentSnapshot !== undefined || data.currentData !== undefined
             ? 'قيمة حالية مرفقة؛ ليست رصيداً تاريخياً' : 'القيمة الحالية غير مرفقة';
         const driver=e.driverName||e.fullSnapshotBefore?.driverName||e.fullSnapshotAfter?.driverName;
-        return `<section class="audit-history-event"><h4 id="audit-${escape(encodeURIComponent(e.id||''))}">${escape(label(e.action))} · ${escape(label(e.recordType))}</h4>
+        return `<section class="audit-history-event"><h4 id="audit-${escape(encodeURIComponent(e.id||''))}">${escape(operationSummary(e).title)}</h4>
+        ${operationBody(e,true)}
+        <details><summary>التفاصيل الفنية والدليل المحفوظ</summary>
         <div class="audit-history-badges"><span>${financial?'عملية مالية':'عملية غير مالية'}</span><span>${escape(snapshotEvidence)}</span><span>${escape(currentEvidence)}</span></div>
         <div class="audit-history-facts">
           <p><strong>من:</strong> ${escape(e.editedBy||'غير مسجل')} · <strong>ماذا:</strong> ${escape(label(e.action))} ${escape(label(e.recordType))} · <strong>السائق:</strong> ${escape(driver||'غير مسجل')}</p>
@@ -172,7 +214,7 @@
         <details><summary>معلومات التدقيق والمراجع</summary><p>UID: ${escape(e.editedById||'غير مسجل')} · الدور: ${escape(label(e.editedByRole))} · المصدر: ${escape(e.source||'غير مسجل')}</p><p>مرجع السائق: ${escape(e.driverId||'غير مسجل')} · مرجع السجل: ${escape(e.recordId||'غير مسجل')} · الحدث: ${escape(e.id||'غير مسجل')}</p><p>${escape(e.actorIdentityVerification||'التحقق من الهوية غير مسجل؛ UID وحده لا يثبت ملكية السائق')}</p></details>
         ${['fullSnapshotBefore','fullSnapshotAfter','fullSnapshot'].filter(k=>e[k]!==undefined).map(k=>`<details><summary>${escape(label(k))}</summary>${structured(e[k])}</details>`).join('')}
         <details><summary>سلسلة الأحداث المرتبطة ضمن المحمّل فقط (${related(e,all).length})</summary>${related(e,all).map(x=>`<p><a href="#audit-${escape(encodeURIComponent(x.id||''))}">${escape(x.id)}</a> · ${escape(label(x.action))} · ${escape(date(x.timestamp)?.toLocaleString('ar-KW')||'وقت غير مسجل')}</p>`).join('')}</details>
-        <details><summary>الدليل الكامل المحفوظ</summary><pre>${escape(JSON.stringify(data,null,2))}</pre></details></section>`;
+        <details><summary>الدليل الكامل المحفوظ</summary><pre>${escape(JSON.stringify(data,null,2))}</pre></details></details></section>`;
     }
     function date(value) {
         if (value == null) return null;
@@ -268,7 +310,7 @@
             tx.update(historyRef, { reversedAt: timestamp, reversedBy: editor.editedBy, reversedByHistoryId: reversalRef.id });
         });
     }
-    const api = { normalize, date, searchText, recordCreation, reverseEdit, escape, label, structured, comparison, related, renderEvent, deltas };
+    const api = { normalize, date, searchText, recordCreation, reverseEdit, escape, label, structured, comparison, related, renderEvent, deltas, operationSummary, operationBody };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     root.AuditHistory = api;
 })(typeof window !== 'undefined' ? window : globalThis);

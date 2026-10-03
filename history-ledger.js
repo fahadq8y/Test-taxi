@@ -31,6 +31,7 @@
     function searchable(e, audit) {
         if (privateType(e)) return '';
         return [e.driverName, e.description, e.refNum, e.editReason,
+            ...(audit.operationSummary ? [audit.operationSummary(e).title,...audit.operationSummary(e).facts.map(f=>f.value)] : []),
             ...audit.comparison(e).filter(c => !String(c.field).split('.').some(sensitive))
                 .flatMap(c => [c.field, c.fieldLabel, c.oldValue, c.newValue]
                     .filter(v => v == null || typeof v !== 'object'))]
@@ -47,6 +48,17 @@
         const link = hidden ? null : route(e);
         const changeRow = c => `<div><strong>${safe(c.fieldLabel || c.field.split('.').map(audit.label).join(' / ') || 'التغيير')}:</strong>
                 <span>قبل: ${escaped(c.oldValue, audit)}</span><span>بعد: ${escaped(c.newValue, audit)}</span></div>`;
+        if(!hidden&&audit.operationSummary) return `<article class="ledger-card">
+            <div class="ledger-heading"><h3>${safe(audit.operationSummary(e).title)}</h3><time>${safe(date?date.toLocaleString('ar-KW',{timeZone:'Asia/Kuwait'}):'الوقت غير مسجل')}</time></div>
+            ${audit.operationBody(e,false)}
+            <div class="ledger-actions">${link?`<a href="${safe(link)}">فتح صفحة السجل</a>`:''}</div>
+            <details><summary>تفاصيل إضافية ومراجع</summary>
+            <p>المستخدم المسجّل: ${escaped(e.editedBy,audit)}</p>
+            <p>مرجع السجل: ${escaped(e.recordId,audit)}</p>
+            <p>معرّف الحدث: ${escaped(e.id,audit)}</p>
+            <p>الصفحة المصدر: ${escaped(e.source,audit)}</p>
+            ${changes.map(changeRow).join('')}
+            </details></article>`;
         return `<article class="ledger-card">
             <div class="ledger-heading"><h3>${safe(title)}</h3><time>${safe(date ? date.toLocaleString('ar-KW', { timeZone: 'Asia/Kuwait' }) : 'الوقت غير مسجل')}</time></div>
             ${description ? `<p>${safe(description)}</p>` : ''}
