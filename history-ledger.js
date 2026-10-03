@@ -183,7 +183,7 @@
         let currentPage = 1;
         const size = 20;
         let loader;
-        const filters = ['ledgerSearch', 'ledgerAction', 'ledgerType', 'ledgerFrom', 'ledgerTo', 'ledgerTime'];
+        const filters = ['ledgerSearch', 'ledgerAction', 'ledgerType', 'ledgerFrom', 'ledgerTo', 'ledgerTime', 'ledgerView'];
         function render() {
             const all = loader.sorted();
             const option = (label, value) => {
@@ -201,7 +201,8 @@
             const filtered = all.filter(e => {
                 const date = audit.date(e.timestamp);
                 const day = date && kuwaitDay(date);
-                return (!query || searchable(e, audit).includes(query)) &&
+                return (el('ledgerView').value === 'all' || !audit.isAddition(e)) &&
+                    (!query || searchable(e, audit).includes(query)) &&
                     (!el('ledgerAction').value || e.action === el('ledgerAction').value) &&
                     (!el('ledgerType').value || e.recordType === el('ledgerType').value) &&
                     (!el('ledgerTime').value || !date) &&
@@ -217,7 +218,9 @@
                 ? 'جاري تحميل السجلات…' : loader.state === 'auth'
                     ? 'يلزم تسجيل الدخول لعرض السجل. ارجع إلى صفحة الدخول.'
                     : loader.state === 'error' && !all.length
-                        ? 'تعذر تحميل السجلات. أعد المحاولة.' : 'لا توجد نتائج في النطاق المحمّل.';
+                        ? 'تعذر تحميل السجلات. أعد المحاولة.' : el('ledgerView').value === 'all'
+                            ? 'لا توجد نتائج في النطاق المحمّل.'
+                            : 'لا توجد تغييرات مطابقة في السجلات المحمّلة. لإظهار العمليات الجديدة اختر «عرض الإضافات أيضاً».';
             // Buttons are bound to objects, not IDs interpolated into script.
             cards.querySelectorAll('.ledger-card').forEach((card, i) => {
                 if (!canRestore(visible[i])) return;
@@ -234,7 +237,7 @@
                 (recent.done && legacy.done ? ' · اكتمل مسح السجل' : ' · ليس العدد الكلي للسجل');
             el('ledgerScope').textContent = `الأحدث حسب الوقت: ${recent.batches} دفعة${recent.done ? ' (اكتمل)' : ''}؛ ` +
                 `البحث في السجلات الأقدم، بما فيها التي بلا تاريخ: ${legacy.batches} دفعة${legacy.done ? ' (اكتمل)' : ''}. ` +
-                'الفلاتر والأعداد تشمل المحمّل فقط. للعثور على السجلات بلا تاريخ حمّل السجلات القديمة ثم اختر «بلا تاريخ فقط». تحديد مدى تاريخي يستبعدها.';
+                'الفلاتر والأعداد تشمل المحمّل فقط. الإضافات محفوظة ويمكن إظهارها من خيار العرض؛ ظهور عملية هنا لا يعني وجود خطأ فيها. للعثور على السجلات بلا تاريخ حمّل السجلات القديمة ثم اختر «بلا تاريخ فقط». تحديد مدى تاريخي يستبعدها.';
             el('ledgerStatus').textContent = loader.state === 'error' ? 'تعذر تحميل السجلات. تحقق من الاتصال والصلاحيات ثم أعد المحاولة.' :
                 loader.state === 'auth' ? 'يلزم تسجيل الدخول. افتح صفحة الدخول ثم أعد المحاولة.' :
                 loader.scanning ? 'جاري البحث الشامل… يمكنك إيقافه.' :

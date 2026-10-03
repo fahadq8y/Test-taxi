@@ -88,6 +88,8 @@
   }
   function monitorRows(all, f={}, reviewDecision=()=> 'pending') {
     return all.filter(e=>matches(e,f,e.timestamp)&&
+      (f.view!=='changes'||!['create','add','addUser','newContract'].includes(e.action))&&
+      (f.view!=='clarification'||reviewDecision(e)==='clarification')&&
       (!f.category||monitorCategory(e)===f.category)&&
       (!f.type||String(e.recordType||'')===f.type)&&
       (!f.role||eventRole(e)===f.role)&&
@@ -236,7 +238,7 @@
   };
 
   const state = {id:null, tab:'summary', filters:{}, cursor:null, complete:false, busy:false, error:'', events:new Map(), open:new Set()};
-  const monitor = {q:'',from:'',to:'',action:'',type:'',role:'',actor:'',source:'',decision:'',category:''};
+  const monitor = {view:'changes',q:'',from:'',to:'',action:'',type:'',role:'',actor:'',source:'',decision:'',category:''};
   const categories={debt:'تغييرات الديون والعقود',payments:'دفعات وتحصيل',operations:'إيرادات ومصروفات',nonfinancial:'عمليات غير مالية'};
   const reviews = new Map();
   let historyUnsubscribe=null, recentHistoryUnsubscribe=null, historyGeneration=0;
@@ -350,13 +352,16 @@
   function renderMonitor() {
     const host=document.getElementById('tab-monitor');if(!host)return;
     if(!host.querySelector('#od-monitor-results')) {
-      host.innerHTML=`<div class="card"><h2>مراقبة العمليات · السجل الكامل</h2><p>يعرض كل أنواع العمليات وكل المحررين افتراضياً، بما فيها السائق والدفعة والإيراد والمصروف والمستخدم. يشمل التدقيق العمليات الملغاة؛ لا تؤثر قرارات المراجعة على الحسابات أو السجلات الأصلية.</p><p class="small-muted">قد لا تحتوي الأحداث القديمة على دور محفوظ؛ تظهر بدور «غير مسجل» وتبقى ظاهرة عند اختيار «الكل». لا يُستنتج مؤلف الحدث أو دوره من البيانات الحالية.</p>
+      host.innerHTML=`<div class="card"><h2>رقابة المحاسب · التغييرات والمراجعة</h2><p>تظهر التغييرات افتراضياً، وتشمل التعديل والحذف والإلغاء والاسترجاع. الإضافات محفوظة في «كل العمليات». ظهور العملية أو عدم مراجعتها لا يعني وجود مشكلة فيها، و«يحتاج توضيح» يعرض فقط ما طلبت توضيحه. لا تغيّر قرارات المراجعة الحسابات.</p>
+        <label>العرض<select data-monitor-filter="view"><option value="changes">التغييرات</option><option value="clarification">يحتاج توضيح</option><option value="all">كل العمليات</option></select></label>
         <div class="od-filters"><label>النص<input type="search" data-monitor-filter="q"></label><label>من<input type="date" data-monitor-filter="from"></label><label>إلى (شامل)<input type="date" data-monitor-filter="to"></label>
         <label>الإجراء<select data-monitor-filter="action"></select></label><label>نوع السجل<select data-monitor-filter="type"></select></label><label>دور المحرر<select data-monitor-filter="role"></select></label><label>حالة المراجعة<select data-monitor-filter="decision"><option value="">الكل</option>${Object.entries(reviewLabels).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label></div></div><div id="od-monitor-results"></div>`;
-      host.oninput=e=>{const k=e.target.dataset.monitorFilter;if(k){monitor[k]=e.target.value;renderMonitor();}};
+      host.oninput=e=>{const k=e.target.dataset.monitorFilter;if(k){monitor[k]=e.target.value;if(k==='view'){monitor.decision='';host.querySelector('[data-monitor-filter="decision"]').value='';}renderMonitor();}};
       host.onclick=handleClick;
       host.addEventListener('toggle',e=>{if(e.target.matches('.od-event')){if(e.target.open)state.open.add(e.target.dataset.event);else state.open.delete(e.target.dataset.event);}},true);
     }
+    host.querySelector('[data-monitor-filter="view"]').value=monitor.view;
+    host.querySelector('[data-monitor-filter="decision"]').disabled=monitor.view==='clarification';
     const all=events(), role=eventRole;
     if(!host.querySelector('[data-monitor-filter="category"]')) {
       const node=document.createElement('label');node.textContent='فئة العملية';

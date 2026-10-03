@@ -175,6 +175,11 @@ test('UI displays loaded-only counts, filters and paginates without inventing to
     await new Promise(resolve => setImmediate(resolve));
     assert.match(element('ledgerCount').textContent, /المحمّل: 22 سجل/);
     assert.match(element('ledgerCount').textContent, /ليس العدد الكلي/);
+    assert.match(element('ledgerCount').textContent, /النتائج المطابقة في المحمّل: 11/);
+    assert.match(element('ledgerPage').textContent, /1 من 1/);
+    element('ledgerView').value = 'all';
+    element('ledgerView').listeners.input();
+    assert.match(element('ledgerCount').textContent, /النتائج المطابقة في المحمّل: 22/);
     assert.match(element('ledgerPage').textContent, /1 من 2/);
     element('ledgerNext').onclick();
     assert.match(element('ledgerPage').textContent, /2 من 2/);
@@ -241,7 +246,8 @@ test('UI shows failed load and retry, then a genuine empty result', async () => 
     await loader.retry();
     assert.equal(loader.state, 'empty');
     assert.equal(get('ledgerRetry').hidden, true);
-    assert.match(get('ledgerCards').textContent, /لا توجد نتائج/);
+    assert.match(get('ledgerCards').textContent, /لا توجد تغييرات مطابقة/);
+    assert.match(get('ledgerCards').textContent, /عرض الإضافات أيضاً/);
 });
 
 test('restore requires owner and reason; confirmed preview writes reason atomically', async () => {

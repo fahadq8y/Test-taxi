@@ -143,6 +143,9 @@
           }`;
         document.head.appendChild(style);
     }
+    function isAddition(e) {
+        return ['create','add','addUser','newContract'].includes(e.action);
+    }
     function operationSummary(data) {
         const e=normalize(data);
         const creating=['create','add'].includes(e.action);
@@ -310,7 +313,7 @@
             tx.update(historyRef, { reversedAt: timestamp, reversedBy: editor.editedBy, reversedByHistoryId: reversalRef.id });
         });
     }
-    const api = { normalize, date, searchText, recordCreation, reverseEdit, escape, label, structured, comparison, related, renderEvent, deltas, operationSummary, operationBody };
+    const api = { normalize, date, searchText, recordCreation, reverseEdit, escape, label, structured, comparison, related, renderEvent, deltas, operationSummary, operationBody, isAddition };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     root.AuditHistory = api;
 })(typeof window !== 'undefined' ? window : globalThis);
