@@ -659,9 +659,17 @@
                     <div class="balance-label">إجمالي الديون</div>
                     <div class="balance-amount" id="totalDebt">0.000 د.ك</div>
                 </div>
-                <div class="balance-item">
-                    <div class="balance-label">إجمالي الإيرادات (د.ك)</div>
+                <div class="balance-item" title="الأجرة (الحالية والمتأخرة) والدين القديم ورسوم الرواتب والإيرادات المباشرة">
+                    <div class="balance-label">الإيرادات (د.ك)</div>
                     <div class="balance-amount" id="totalRevenues">0.000 د.ك</div>
+                </div>
+                <div class="balance-item" title="مخالفات ورسوم إقامة وسلف رجعت من السواق — تقابل مبالغ دفعتها الشركة عنهم">
+                    <div class="balance-label">تحصيل مستحقات (د.ك)</div>
+                    <div class="balance-amount" id="totalCollections" style="color:#0a84ff;">0.000 د.ك</div>
+                </div>
+                <div class="balance-item" title="الإيرادات + تحصيل المستحقات (بدون التحويلات بين الحسابات)">
+                    <div class="balance-label">إجمالي المبلغ المستلم (د.ك)</div>
+                    <div class="balance-amount" id="totalReceived" style="color:#2c3e50;">0.000 د.ك</div>
                 </div>
             </div>
         </div>
@@ -749,6 +757,15 @@
                     </select>
                 </div>
                 <div class="form-group">
+                    <label>🏷️ التصنيف</label>
+                    <select id="classFilter" onchange="applyFilters()">
+                        <option value="">الكل</option>
+                        <option value="revenue">إيراد</option>
+                        <option value="collection">تحصيل مستحقات</option>
+                        <option value="transfer">تحويل بين الحسابات</option>
+                    </select>
+                </div>
+                <div class="form-group">
                     <label>🔄 الترتيب حسب</label>
                     <select id="sortBy" onchange="applyFilters()">
                         <option value="date-desc">التاريخ (الأحدث أولاً)</option>
@@ -767,7 +784,15 @@
                     <span class="stat-value" id="statsCount">0</span>
                 </div>
                 <div class="stat-item">
-                    <span class="stat-label">إجمالي المبلغ:</span>
+                    <span class="stat-label">الإيرادات:</span>
+                    <span class="stat-value" id="statsRevenue">0.000 د.ك</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">تحصيل مستحقات:</span>
+                    <span class="stat-value" id="statsCollections">0.000 د.ك</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">إجمالي المستلم:</span>
                     <span class="stat-value" id="statsTotal">0.000 د.ك</span>
                 </div>
                 <div class="stat-item">
@@ -1339,41 +1364,12 @@
             });
         }
 
-        // Display revenues including relevant driver payments
-        function displayRevenuesWithDriverPayments() {
-            // Combine revenues with relevant driver payments
-            let allRevenueItems = revenues.filter(r => r.type !== 'تحويل من حساب رامي إلى بنك وربه');
-
-            // Add driver payments that should appear in revenues
-            driverPayments.forEach(payment => {
-                const operatingAmount = normalizedAllocationParts(payment)
-                    .filter(part => revenuePartKind(part, payment) === 'operating')
-                    .reduce((sum, part) => sum + part.amount, 0);
-                if (operatingAmount > 0) {
-                    const driver = drivers.find(d => d.id === payment.driverId);
-                    allRevenueItems.push({
-                        id: payment.id,
-                        date: payment.date,
-                        type: payment.type,
-                        amount: operatingAmount,
-                        description: `${payment.type} - ${driver ? driver.name : 'سائق غير محدد'}`,
-                        driverId: payment.driverId,
-                        driverName: driver ? driver.name : 'سائق غير محدد',
-                        employeeNumber: driver ? driver.employeeNumber : null,
-                        refNum: payment.refNum || null,
-                        isEdited: payment.isEdited || false,
-                        source: 'driverPayment'
-                    });
-                }
-            });
-
-            // Sort by date (newest first)
-            allRevenueItems.sort((a, b) => new Date(b.date) - new Date(a.date));
-
-            // 🔴 إعادة تطبيق الفلتر النشط بدل عرض الكل (يمنع رجوع الجدول لكل العمليات بعد التحديث اللحظي)
-            applyFilters();
-            updateTotalRevenues(); // تحديث إجمالي الإيرادات
-        }
+        // تصنيف المبالغ: كل فلس دخل من السائق يظهر بالصفحة، مفصول إلى "إيراد" أو "تحصيل مستحقات".
+        // التحويل بين الحسابات يظهر بالجدول لكنه لا يدخل بأي مجموع.
+        const REVENUE_TRANSFER_TYPES = ['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'];
+        const DRIVER_REVENUE_TYPES = ['أجرة يومية', 'أجرة شهرية', 'دين قديم', 'تحصيل رسوم رواتب', 'تحصيل رسوم إيداعات الرواتب'];
+        const DRIVER_COLLECTION_TYPES = ['تحصيل مخالفة', 'تحصيل رسوم إقامة', 'تحصيل سلفة من السائق'];
+        const REVENUE_CLASS_LABELS = { revenue: 'إيراد', collection: 'تحصيل مستحقات', transfer: 'تحويل بين الحسابات' };
 
         function normalizedAllocationParts(payment) {
             if (payment.status === 'voided') return [];
@@ -1386,48 +1382,84 @@
             return [{ ...payment, amount: Number(payment.amount) || 0 }];
         }
 
-        function revenuePartKind(part, parent) {
+        // يرجع "revenue" أو "collection" أو null (فلوس ما دخلت: سداد عن السائق، سلفة له، إجازة سنوية)
+        function revenueMoneyClass(part, parent) {
+            const type = part.type || parent.type;
             const kind = part.allocationKind || parent.allocationKind;
-            if (kind === 'currentRent') return (part.contractId || part.sourceContractId || parent.contractId) ? 'operating' : 'unallocated';
-            if (kind === 'oldDebt' || kind === 'violation' || kind === 'residency' || kind === 'advance') return 'receivable';
-            if (kind === 'noncash') return 'noncash';
-            if (kind) return 'other';
-            if (['أجرة يومية', 'أجرة شهرية'].includes(part.type || parent.type)) return 'operating';
-            if (['تحصيل رسوم رواتب', 'تحصيل رسوم إيداعات الرواتب'].includes(part.type || parent.type)) return 'operating';
-            return 'receivable';
+            if (kind === 'noncash') return null;
+            if (DRIVER_COLLECTION_TYPES.includes(type)) return 'collection';
+            if (DRIVER_REVENUE_TYPES.includes(type)) {
+                // أجرة مخصّصة لمخالفة/إقامة/سلفة = تحصيل مستحقات؛ الأجرة الحالية أو المتأخرة (دين عقد سابق) = إيراد
+                return ['violation', 'residency', 'advance'].includes(kind) ? 'collection' : 'revenue';
+            }
+            return null;
+        }
+
+        function buildRevenueItems() {
+            const items = revenues.filter(r => r.status !== 'voided').map(r => ({
+                ...r,
+                source: 'direct',
+                revenueClass: REVENUE_TRANSFER_TYPES.includes(r.type) ? 'transfer' : 'revenue'
+            }));
+            driverPayments.forEach(payment => {
+                const sums = { revenue: 0, collection: 0 };
+                normalizedAllocationParts(payment).forEach(part => {
+                    const cls = revenueMoneyClass(part, payment);
+                    if (cls) sums[cls] += part.amount;
+                });
+                const driverInfo = typeof window.getDriverInfo === 'function'
+                    ? window.getDriverInfo(payment.driverId)
+                    : { name: 'سائق غير محدد', employeeNumber: null };
+                ['revenue', 'collection'].forEach(cls => {
+                    const amount = Math.round(sums[cls] * 1000) / 1000;
+                    if (amount <= 0) return;
+                    items.push({
+                        id: payment.id,
+                        date: payment.date,
+                        type: payment.type,
+                        amount: amount,
+                        description: `${payment.type} - ${driverInfo.name}`,
+                        driverId: payment.driverId,
+                        driverName: driverInfo.name,
+                        employeeNumber: driverInfo.employeeNumber,
+                        refNum: payment.refNum || null,
+                        isEdited: payment.isEdited || false,
+                        source: 'driverPayment',
+                        revenueClass: cls
+                    });
+                });
+            });
+            return items.sort((a, b) => new Date(b.date) - new Date(a.date));
+        }
+
+        function summarizeRevenueItems(items) {
+            const out = { revenue: 0, collection: 0, count: 0, amounts: [] };
+            items.forEach(item => {
+                if (item.revenueClass === 'transfer') return;
+                const amount = parseFloat(item.amount || 0);
+                out[item.revenueClass] += amount;
+                out.count += 1;
+                out.amounts.push(amount);
+            });
+            out.total = out.revenue + out.collection;
+            return out;
+        }
+
+        // Display revenues including relevant driver payments
+        function displayRevenuesWithDriverPayments() {
+            // 🔴 إعادة تطبيق الفلتر النشط بدل عرض الكل (يمنع رجوع الجدول لكل العمليات بعد التحديث اللحظي)
+            applyFilters();
+            updateTotalRevenues(); // تحديث إجمالي الإيرادات
         }
 
         // Calculate and update total revenues
         function updateTotalRevenues() {
-            console.log('💰 بدء حساب إجمالي الإيرادات...');
-            let totalRevenues = 0;
-            
-            // حساب إجمالي الإيرادات المباشرة (باستثناء التحويلات)
-            console.log('💰 الإيرادات المباشرة:', revenues.length);
-            revenues.forEach(revenue => {
-                // استثناء التحويلات من إجمالي الإيرادات
-                if (revenue.status !== 'voided' && !['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'].includes(revenue.type)) {
-                    totalRevenues += parseFloat(revenue.amount || 0);
-                    console.log('💰 إيراد مباشر:', revenue.amount, 'الإجمالي الحالي:', totalRevenues);
-                }
-            });
-            
-            // حساب إجمالي دفعات السائقين التي تُعتبر إيرادات
-            console.log('💰 دفعات السائقين:', driverPayments.length);
-            driverPayments.forEach(payment => {
-                const operatingAmount = normalizedAllocationParts(payment)
-                    .filter(part => revenuePartKind(part, payment) === 'operating')
-                    .reduce((sum, part) => sum + part.amount, 0);
-                if (operatingAmount > 0) {
-                    totalRevenues += operatingAmount;
-                    console.log('💰 دفعة سائق:', payment.type, payment.amount, 'الإجمالي الحالي:', totalRevenues);
-                }
-            });
-            
-            console.log('💰 إجمالي الإيرادات النهائي:', totalRevenues);
-            
-            // تحديث العرض
-            document.getElementById('totalRevenues').textContent = `${totalRevenues.toFixed(3)} د.ك`;
+            const summary = summarizeRevenueItems(buildRevenueItems());
+            document.getElementById('totalRevenues').textContent = `${summary.revenue.toFixed(3)} د.ك`;
+            const collectionsEl = document.getElementById('totalCollections');
+            if (collectionsEl) collectionsEl.textContent = `${summary.collection.toFixed(3)} د.ك`;
+            const receivedEl = document.getElementById('totalReceived');
+            if (receivedEl) receivedEl.textContent = `${summary.total.toFixed(3)} د.ك`;
         }
 
         // Add new revenue
@@ -1699,7 +1731,15 @@
                     source = '🏢 إيراد مباشر';
                     deleteButton = getRevenueDeleteButton(revenue.id, revenue.date, revenue.createdAt, 'deleteRevenue', 'delete-btn');
                     deleteFunction = 'deleteRevenue';
-                }             
+                }
+                const classStyles = {
+                    revenue: 'background:#e8f7ee;color:#1e7e34;',
+                    collection: 'background:#e7f1ff;color:#0a58ca;',
+                    transfer: 'background:#f1f3f5;color:#6c757d;'
+                };
+                const classLabel = REVENUE_CLASS_LABELS[revenue.revenueClass] || '';
+                const classBadge = classLabel ? `<br><span style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;${classStyles[revenue.revenueClass] || ''}">${classLabel}${revenue.revenueClass === 'transfer' ? ' — لا يدخل بالمجموع' : ''}</span>` : '';
+                source += classBadge;
                 // تحسين الوصف التفصيلي للدفعات من السائقين فقط
                 if (revenue.source === 'driverPayment') {
                     const driverInfo = getDriverInfo(revenue.driverId);
@@ -1725,6 +1765,9 @@
                             break;
                         case 'دين قديم':
                             detailedDescription += ' - سداد دين مستحق سابق';
+                            break;
+                        case 'تحصيل سلفة من السائق':
+                            detailedDescription += ' - استرجاع سلفة من السائق';
                             break;
                     }
                 }
@@ -1769,7 +1812,7 @@
                 card.innerHTML = `
                     <div class="mobile-card-header">
                         <div class="mobile-card-date">📅 ${formatDate(revenue.date)}</div>
-                        <div class="mobile-card-amount">+${parseFloat(revenue.amount || 0).toFixed(3)} د.ك</div>
+                        <div class="mobile-card-amount">${revenue.revenueClass === 'transfer' ? '' : '+'}${parseFloat(revenue.amount || 0).toFixed(3)} د.ك</div>
                     </div>
                     <div class="mobile-card-body">
                         <div class="mobile-card-row">
@@ -1924,29 +1967,8 @@
             // 📅 تحديث شريط الفترة المعروضة
             updateActivePeriodBar(fromDate, toDate);
 
-            // Get all revenue items (revenues + driver payments)
-            let allRevenueItems = revenues.filter(r => r.type !== 'تحويل من حساب رامي إلى بنك وربه');
-            
-            driverPayments.forEach(payment => {
-                const operatingAmount = normalizedAllocationParts(payment)
-                    .filter(part => revenuePartKind(part, payment) === 'operating')
-                    .reduce((sum, part) => sum + part.amount, 0);
-                if (operatingAmount > 0) {
-                    const driverInfo = getDriverInfo(payment.driverId);
-                    allRevenueItems.push({
-                        id: payment.id,
-                        date: payment.date,
-                        type: payment.type,
-                        amount: operatingAmount,
-                        description: `${payment.type} - ${driverInfo.name}`,
-                        source: 'driverPayment',
-                        driverId: payment.driverId,
-                        refNum: payment.refNum || null,
-                        driverName: driverInfo.name,
-                        employeeNumber: driverInfo.employeeNumber
-                    });
-                }
-            });
+            const classFilter = document.getElementById('classFilter')?.value || '';
+            const allRevenueItems = buildRevenueItems();
             
             filteredRevenues = allRevenueItems.filter(revenue => {
                 // بحث متعدد الحقول: الرقم المرجعي + الرقم الوظيفي + اسم السائق + الوصف + النوع + التاريخ
@@ -1972,8 +1994,9 @@
                 const matchesSource = !sourceFilter || 
                     (sourceFilter === 'direct' && revenue.source !== 'driverPayment') ||
                     (sourceFilter === 'driverPayment' && revenue.source === 'driverPayment');
+                const matchesClass = !classFilter || revenue.revenueClass === classFilter;
                 
-                return matchesSearch && matchesType && matchesFromDate && matchesToDate && matchesAmount && matchesSource;
+                return matchesSearch && matchesType && matchesFromDate && matchesToDate && matchesAmount && matchesSource && matchesClass;
             });
             
             // Sort
@@ -2014,6 +2037,7 @@
             document.getElementById('minAmount').value = '';
             document.getElementById('maxAmount').value = '';
             document.getElementById('sourceFilter').value = '';
+            if (document.getElementById('classFilter')) document.getElementById('classFilter').value = '';
             document.getElementById('sortBy').value = 'date-desc';
             
             document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
@@ -2024,17 +2048,18 @@
 
         // Update filter statistics
         function updateFilterStats(filtered) {
-            // التحويل بين الحسابات (رامي ← وربه) حركة نقل وليس إيراد: يظهر بالجدول لكن لا يدخل بالإحصائيات
-            const statItems = filtered.filter(rev => !['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'].includes(rev.type));
-            const count = statItems.length;
-            const total = statItems.reduce((sum, rev) => sum + parseFloat(rev.amount || 0), 0);
+            // التحويل بين الحسابات (رامي ↔ وربه) حركة نقل وليس إيراد: يظهر بالجدول لكن لا يدخل بالإحصائيات
+            const summary = summarizeRevenueItems(filtered);
+            const count = summary.count;
+            const total = summary.total;
             const average = count > 0 ? total / count : 0;
-            const amounts = statItems.map(rev => parseFloat(rev.amount || 0));
-            const max = amounts.length > 0 ? Math.max(...amounts) : 0;
-            const min = amounts.length > 0 ? Math.min(...amounts) : 0;
+            const max = summary.amounts.length > 0 ? Math.max(...summary.amounts) : 0;
+            const min = summary.amounts.length > 0 ? Math.min(...summary.amounts) : 0;
             
             document.getElementById('statsCount').textContent = count;
             document.getElementById('statsTotal').textContent = total.toFixed(3) + ' د.ك';
+            document.getElementById('statsRevenue').textContent = summary.revenue.toFixed(3) + ' د.ك';
+            document.getElementById('statsCollections').textContent = summary.collection.toFixed(3) + ' د.ك';
             document.getElementById('statsAverage').textContent = average.toFixed(3) + ' د.ك';
             document.getElementById('statsMax').textContent = max.toFixed(3) + ' د.ك';
             document.getElementById('statsMin').textContent = min.toFixed(3) + ' د.ك';
@@ -2042,26 +2067,7 @@
 
         // Get all revenues (without filters)
         function getAllRevenues() {
-            let allRevenueItems = revenues.filter(r => r.status !== 'voided' && r.type !== 'تحويل من حساب رامي إلى بنك وربه');
-            
-            driverPayments.forEach(payment => {
-                const operatingAmount = normalizedAllocationParts(payment)
-                    .filter(part => revenuePartKind(part, payment) === 'operating')
-                    .reduce((sum, part) => sum + part.amount, 0);
-                if (operatingAmount > 0) {
-                    const driver = drivers.find(d => d.id === payment.driverId);
-                    allRevenueItems.push({
-                        id: payment.id,
-                        date: payment.date,
-                        type: payment.type,
-                        amount: operatingAmount,
-                        description: `${payment.type} - ${driver ? driver.name : 'سائق غير محدد'}`,
-                        source: 'driverPayment',
-                        driverId: payment.driverId
-                    });
-                }
-            });
-            return allRevenueItems.sort((a, b) => new Date(b.date) - new Date(a.date));
+            return buildRevenueItems();
         }
 
         function exportResults(exportAll = false) {
@@ -2072,29 +2078,32 @@
                 return;
             }
             
-            // Calculate statistics
-            const statItems = dataToExport.filter(rev => !['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'].includes(rev.type));
-            const count = statItems.length;
-            const total = statItems.reduce((sum, rev) => sum + parseFloat(rev.amount || 0), 0);
+            // Calculate statistics (التحويلات لا تدخل بالمجموع)
+            const summary = summarizeRevenueItems(dataToExport);
+            const count = summary.count;
+            const total = summary.total;
             const average = count > 0 ? total / count : 0;
-            const amounts = statItems.map(rev => parseFloat(rev.amount || 0));
-            const max = amounts.length > 0 ? Math.max(...amounts) : 0;
-            const min = amounts.length > 0 ? Math.min(...amounts) : 0;
+            const max = summary.amounts.length > 0 ? Math.max(...summary.amounts) : 0;
+            const min = summary.amounts.length > 0 ? Math.min(...summary.amounts) : 0;
             
             // Create CSV
-            let csv = 'الرقم المرجعي,التاريخ,النوع,المصدر,المبلغ,الوصف التفصيلي\n';
+            let csv = 'الرقم المرجعي,التاريخ,النوع,المصدر,التصنيف,المبلغ,الوصف التفصيلي\n';
             
             dataToExport.forEach(revenue => {
                 const source = revenue.source === 'driverPayment' ? 'دفعة سائق' : 'إيراد مباشر';
+                const cls = REVENUE_CLASS_LABELS[revenue.revenueClass] || '';
                 const detailedDesc = (revenue.description || '-').replace(/"/g, '""');
-                csv += `${revenue.refNum || ''},${revenue.date},${revenue.type},${source},${revenue.amount},"${detailedDesc}"\n`;
+                csv += `${revenue.refNum || ''},${revenue.date},${revenue.type},${source},${cls},${revenue.amount},"${detailedDesc}"\n`;
             });
             
             // Add statistics
             csv += '\n';
             csv += 'الإحصائيات\n';
             csv += `عدد العمليات,${count}\n`;
-            csv += `إجمالي المبلغ,${total.toFixed(3)}\n`;
+            csv += `الإيرادات,${summary.revenue.toFixed(3)}\n`;
+            csv += `تحصيل مستحقات,${summary.collection.toFixed(3)}\n`;
+            csv += `إجمالي المبلغ المستلم,${total.toFixed(3)}\n`;
+            csv += `ملاحظة,التحويلات بين الحسابات تظهر بالقائمة ولا تدخل بالمجموع\n`;
             csv += `المتوسط,${average.toFixed(3)}\n`;
             csv += `الأعلى,${max.toFixed(3)}\n`;
             csv += `الأقل,${min.toFixed(3)}\n`;

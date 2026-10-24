@@ -847,7 +847,15 @@
                     <div class="balance-label">إجمالي الديون</div>
                     <div class="balance-amount" id="totalDebt">0.000 د.ك</div>
                 </div>
-                <div class="balance-item">
+                <div class="balance-item" title="رواتب، إيجار، صيانة، سحوبات وغيرها">
+                    <div class="balance-label">مصاريف مباشرة (د.ك)</div>
+                    <div class="balance-amount" id="totalDirectExpenses" style="color:#dc3545;">0.000 د.ك</div>
+                </div>
+                <div class="balance-item" title="مخالفات ورسوم إقامة وسلف دفعتها الشركة عن السواق — تُسترجع منهم">
+                    <div class="balance-label">مدفوع عن السواق (د.ك)</div>
+                    <div class="balance-amount" id="totalDriverCosts" style="color:#b35c00;">0.000 د.ك</div>
+                </div>
+                <div class="balance-item" title="المصاريف المباشرة + المدفوع عن السواق (بدون التحويلات بين الحسابات)">
                     <div class="balance-label">إجمالي المصروفات (د.ك)</div>
                     <div class="balance-amount" id="totalExpenses">0.000 د.ك</div>
                 </div>
@@ -965,6 +973,15 @@
                     </select>
                 </div>
                 <div class="form-group">
+                    <label>🏷️ التصنيف</label>
+                    <select id="classFilter" onchange="applyFilters()">
+                        <option value="">الكل</option>
+                        <option value="direct">مصروف مباشر</option>
+                        <option value="driverCost">مدفوع عن السائق (يُسترجع)</option>
+                        <option value="transfer">تحويل بين الحسابات</option>
+                    </select>
+                </div>
+                <div class="form-group">
                     <label>🔄 الترتيب حسب</label>
                     <select id="sortBy" onchange="applyFilters()">
                         <option value="date-desc">التاريخ (الأحدث أولاً)</option>
@@ -981,6 +998,14 @@
                 <div class="stat-item">
                     <span class="stat-label">عدد العمليات:</span>
                     <span class="stat-value" id="statsCount">0</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">مصاريف مباشرة:</span>
+                    <span class="stat-value" id="statsDirect">0.000 د.ك</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">مدفوع عن السواق:</span>
+                    <span class="stat-value" id="statsDriverCost">0.000 د.ك</span>
                 </div>
                 <div class="stat-item">
                     <span class="stat-label">إجمالي المبلغ:</span>
@@ -1504,6 +1529,8 @@
                 // Calculate and display balances using unified system
                 const balances = calculateUnifiedBalances(revenues, expenses, driverPayments, drivers);
                 updateBalanceDisplay(balances);
+                // إجمالي المصروفات بهالصفحة لازم يطابق الجدول (يشمل المدفوع عن السواق)
+                updateTotalExpenses();
 
                 // Display expenses including driver payments
                 displayExpensesWithDriverPayments();
@@ -1599,6 +1626,72 @@
             return [{ ...payment, amount: Number(payment.amount) || 0 }];
         }
 
+        // كل مصروف يظهر بالصفحة: مصروف مباشر، أو مبلغ دفعته الشركة عن السائق (يُسترجع منه).
+        // التحويل بين الحسابات يظهر بالجدول لكنه لا يدخل بأي مجموع.
+        const EXPENSE_TRANSFER_TYPES = ['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'];
+        const DRIVER_COST_TYPES = ['سداد مخالفة', 'سداد رسوم إقامة', 'سلفة إلى السائق'];
+        const EXPENSE_CLASS_LABELS = { direct: 'مصروف مباشر', driverCost: 'مدفوع عن السائق (يُسترجع)', transfer: 'تحويل بين الحسابات' };
+
+        function buildExpenseItems() {
+            const items = expenses.filter(e => e.status !== 'voided').map(e => ({
+                ...e,
+                expenseClass: EXPENSE_TRANSFER_TYPES.includes(e.type) ? 'transfer' : 'direct'
+            }));
+            driverPayments.forEach(payment => {
+                // فقط فلوس طلعت من الشركة عن السائق؛ التحصيل منه (حتى لو مخصص لمخالفة) مكانه صفحة الإيرادات
+                const amount = Math.round(normalizedAllocationParts(payment)
+                    .filter(part => DRIVER_COST_TYPES.includes(part.type || payment.type) &&
+                        (part.allocationKind || payment.allocationKind) !== 'noncash')
+                    .reduce((sum, part) => sum + part.amount, 0) * 1000) / 1000;
+                if (amount <= 0) return;
+                const driverInfo = typeof window.getDriverInfo === 'function'
+                    ? window.getDriverInfo(payment.driverId)
+                    : { name: 'سائق غير محدد', employeeNumber: null, isArchived: false };
+                const driverDisplay = driverInfo.employeeNumber ? 
+                    `${driverInfo.name} (${driverInfo.employeeNumber})` : 
+                    driverInfo.name;
+                const archivedBadge = driverInfo.isArchived ? ' 📦' : '';
+                items.push({
+                    id: payment.id,
+                    date: payment.date,
+                    type: payment.type,
+                    accountingClass: 'receivableMovement',
+                    expenseClass: 'driverCost',
+                    amount: amount,
+                    description: `${payment.type} - ${driverDisplay}${archivedBadge}`,
+                    note: payment.notes || '-',
+                    source: 'driverPayment',
+                    refNum: payment.refNum || null,
+                    isEdited: payment.isEdited || false,
+                    driverId: payment.driverId,
+                    driverName: driverInfo.name,
+                    employeeNumber: driverInfo.employeeNumber
+                });
+            });
+            return items.sort((a, b) => new Date(b.date) - new Date(a.date));
+        }
+
+        function summarizeExpenseItems(items) {
+            const out = { direct: 0, driverCost: 0, count: 0, amounts: [] };
+            items.forEach(item => {
+                if (item.expenseClass === 'transfer') return;
+                const amount = parseFloat(item.amount || 0);
+                out[item.expenseClass] += amount;
+                out.count += 1;
+                out.amounts.push(amount);
+            });
+            out.total = out.direct + out.driverCost;
+            return out;
+        }
+
+        function updateTotalExpenses() {
+            const summary = summarizeExpenseItems(buildExpenseItems());
+            const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v.toFixed(3) + ' د.ك'; };
+            set('totalExpenses', summary.total);
+            set('totalDirectExpenses', summary.direct);
+            set('totalDriverCosts', summary.driverCost);
+        }
+
         // Apply all filters
         function applyFilters() {
             const searchText = document.getElementById('searchText').value.toLowerCase().trim();
@@ -1613,37 +1706,8 @@
             // 📅 تحديث شريط الفترة المعروضة
             updateActivePeriodBar(fromDate, toDate);
 
-            // Get all expense items (expenses + driver payments)
-            let allExpenseItems = expenses.filter(e => e.status !== 'voided' && !['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'].includes(e.type));
-            
-            driverPayments.forEach(payment => {
-                const recoverableAmount = normalizedAllocationParts(payment)
-                    .filter(part => ['سداد مخالفة', 'سداد رسوم إقامة', 'سلفة إلى السائق'].includes(part.type || payment.type) ||
-                        ['violation', 'residency', 'advance'].includes(part.allocationKind || payment.allocationKind))
-                    .reduce((sum, part) => sum + part.amount, 0);
-                if (recoverableAmount > 0) {
-                    const driverInfo = getDriverInfo(payment.driverId);
-                    const driverDisplay = driverInfo.employeeNumber ? 
-                        `${driverInfo.name} (${driverInfo.employeeNumber})` : 
-                        driverInfo.name;
-                    const archivedBadge = driverInfo.isArchived ? ' 📦' : '';
-                    
-                    allExpenseItems.push({
-                        id: payment.id,
-                        date: payment.date,
-                        type: payment.type,
-                        accountingClass: 'receivableMovement',
-                        amount: recoverableAmount,
-                        description: `${payment.type} - ${driverDisplay}${archivedBadge}`,
-                        note: payment.notes || '-',
-                        source: 'driverPayment',
-                        refNum: payment.refNum || null,
-                        driverId: payment.driverId,
-                        driverName: driverInfo.name,
-                        employeeNumber: driverInfo.employeeNumber
-                    });
-                }
-            });
+            const classFilter = document.getElementById('classFilter')?.value || '';
+            const allExpenseItems = buildExpenseItems();
             
             // Apply filters
             let filtered = allExpenseItems.filter(expense => {
@@ -1671,8 +1735,9 @@
                 const matchesSource = !sourceFilter || 
                     (sourceFilter === 'direct' && expense.source !== 'driverPayment') ||
                     (sourceFilter === 'driverPayment' && expense.source === 'driverPayment');
+                const matchesClass = !classFilter || expense.expenseClass === classFilter;
                 
-                return matchesSearch && matchesType && matchesFromDate && matchesToDate && matchesAmount && matchesSource;
+                return matchesSearch && matchesType && matchesFromDate && matchesToDate && matchesAmount && matchesSource && matchesClass;
             });
             
             // Sort
@@ -1716,6 +1781,7 @@
             document.getElementById('minAmount').value = '';
             document.getElementById('maxAmount').value = '';
             document.getElementById('sourceFilter').value = '';
+            if (document.getElementById('classFilter')) document.getElementById('classFilter').value = '';
             document.getElementById('sortBy').value = 'date-desc';
             
             document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
@@ -1726,16 +1792,18 @@
 
         // Update filter statistics
         function updateFilterStats(filtered) {
-            const statItems = filtered.filter(exp => !['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'].includes(exp.type));
-            const count = statItems.length;
-            const total = statItems.reduce((sum, exp) => sum + parseFloat(exp.amount || 0), 0);
+            // التحويلات بين الحسابات تظهر بالجدول لكن لا تدخل بالإحصائيات
+            const summary = summarizeExpenseItems(filtered);
+            const count = summary.count;
+            const total = summary.total;
             const average = count > 0 ? total / count : 0;
-            const amounts = statItems.map(exp => parseFloat(exp.amount || 0));
-            const max = amounts.length > 0 ? Math.max(...amounts) : 0;
-            const min = amounts.length > 0 ? Math.min(...amounts) : 0;
+            const max = summary.amounts.length > 0 ? Math.max(...summary.amounts) : 0;
+            const min = summary.amounts.length > 0 ? Math.min(...summary.amounts) : 0;
             
             document.getElementById('statsCount').textContent = count;
             document.getElementById('statsTotal').textContent = total.toFixed(3) + ' د.ك';
+            document.getElementById('statsDirect').textContent = summary.direct.toFixed(3) + ' د.ك';
+            document.getElementById('statsDriverCost').textContent = summary.driverCost.toFixed(3) + ' د.ك';
             document.getElementById('statsAverage').textContent = average.toFixed(3) + ' د.ك';
             document.getElementById('statsMax').textContent = max.toFixed(3) + ' د.ك';
             document.getElementById('statsMin').textContent = min.toFixed(3) + ' د.ك';
@@ -1743,34 +1811,7 @@
 
         // Get all expenses (without filters)
         function getAllExpenses() {
-            let allExpenseItems = expenses.filter(e => e.status !== 'voided' && !['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'].includes(e.type));
-            
-            driverPayments.forEach(payment => {
-                const recoverableAmount = normalizedAllocationParts(payment)
-                    .filter(part => ['سداد مخالفة', 'سداد رسوم إقامة', 'سلفة إلى السائق'].includes(part.type || payment.type) ||
-                        ['violation', 'residency', 'advance'].includes(part.allocationKind || payment.allocationKind))
-                    .reduce((sum, part) => sum + part.amount, 0);
-                if (recoverableAmount > 0) {
-                    const driverInfo = getDriverInfo(payment.driverId);
-                    const driverDisplay = driverInfo.employeeNumber ? 
-                        `${driverInfo.name} (${driverInfo.employeeNumber})` : 
-                        driverInfo.name;
-                    const archivedBadge = driverInfo.isArchived ? ' 📦' : '';
-                    
-                    allExpenseItems.push({
-                        id: payment.id,
-                        date: payment.date,
-                        type: payment.type,
-                        accountingClass: 'receivableMovement',
-                        amount: recoverableAmount,
-                        description: `${payment.type} - ${driverDisplay}${archivedBadge}`,
-                        note: payment.notes || '-',
-                        source: 'driverPayment'
-                    });
-                }
-            });
-            
-            return allExpenseItems.sort((a, b) => new Date(b.date) - new Date(a.date));
+            return buildExpenseItems();
         }
 
         // Export results to CSV
@@ -1782,30 +1823,33 @@
                 return;
             }
             
-            // Calculate statistics
-            const statItems = dataToExport.filter(exp => !['تحويل من حساب رامي إلى بنك وربه', 'تحويل من بنك وربه إلى حساب رامي'].includes(exp.type));
-            const count = statItems.length;
-            const total = statItems.reduce((sum, exp) => sum + parseFloat(exp.amount || 0), 0);
+            // Calculate statistics (التحويلات لا تدخل بالمجموع)
+            const summary = summarizeExpenseItems(dataToExport);
+            const count = summary.count;
+            const total = summary.total;
             const average = count > 0 ? total / count : 0;
-            const amounts = statItems.map(exp => parseFloat(exp.amount || 0));
-            const max = amounts.length > 0 ? Math.max(...amounts) : 0;
-            const min = amounts.length > 0 ? Math.min(...amounts) : 0;
+            const max = summary.amounts.length > 0 ? Math.max(...summary.amounts) : 0;
+            const min = summary.amounts.length > 0 ? Math.min(...summary.amounts) : 0;
             
             // Create CSV
-            let csv = 'التاريخ,النوع,المبلغ,الوصف,الملاحظة,المصدر\n';
+            let csv = 'الرقم المرجعي,التاريخ,النوع,التصنيف,المبلغ,الوصف,الملاحظة,المصدر\n';
             
             dataToExport.forEach(expense => {
                 const source = expense.source === 'driverPayment' ? 'دفعة سائق' : 'مصروف مباشر';
                 const description = (expense.description || '-').replace(/"/g, '""');
                 const note = (expense.note || '-').replace(/"/g, '""');
-                csv += `${expense.date},${expense.type},${expense.amount},"${description}","${note}",${source}\n`;
+                const cls = EXPENSE_CLASS_LABELS[expense.expenseClass] || '';
+                csv += `${expense.refNum || ''},${expense.date},${expense.type},${cls},${expense.amount},"${description}","${note}",${source}\n`;
             });
             
             // Add statistics
             csv += '\n';
             csv += 'الإحصائيات\n';
             csv += `عدد العمليات,${count}\n`;
+            csv += `مصاريف مباشرة,${summary.direct.toFixed(3)}\n`;
+            csv += `مدفوع عن السواق (يُسترجع),${summary.driverCost.toFixed(3)}\n`;
             csv += `إجمالي المبلغ,${total.toFixed(3)}\n`;
+            csv += `ملاحظة,التحويلات بين الحسابات تظهر بالقائمة ولا تدخل بالمجموع\n`;
             csv += `المتوسط,${average.toFixed(3)}\n`;
             csv += `الأعلى,${max.toFixed(3)}\n`;
             csv += `الأقل,${min.toFixed(3)}\n`;
@@ -2107,11 +2151,18 @@
                 // شارة التعديل
                 const editedBadge = isEdited ? '<span class="edited-badge">معدّل</span>' : '';
                 
+                const expenseClassStyles = {
+                    direct: 'background:#fdecea;color:#b02a37;',
+                    driverCost: 'background:#fff4e5;color:#b35c00;',
+                    transfer: 'background:#f1f3f5;color:#6c757d;'
+                };
+                const expenseClassLabel = EXPENSE_CLASS_LABELS[expense.expenseClass] || '';
+                const expenseClassBadge = expenseClassLabel ? `<br><span style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;${expenseClassStyles[expense.expenseClass] || ''}">${expenseClassLabel}${expense.expenseClass === 'transfer' ? ' — لا يدخل بالمجموع' : ''}</span>` : '';
                 const expRefDisplay = expense.refNum ? `<span class="ref-num-badge">${expense.refNum}</span>` : '<span class="ref-num-empty">—</span>';
                 row.innerHTML = `
                     <td>${expRefDisplay}</td>
                     <td>${formatDate(expense.date)}</td>
-                    <td>${expense.type || 'غير محدد'}</td>
+                    <td>${expense.type || 'غير محدد'}${expenseClassBadge}</td>
                     <td class="amount">${parseFloat(expense.amount || 0).toFixed(3)} د.ك</td>
                     <td>${editedBadge}${expense.description || '-'}</td>
                     <td>${expense.note || '-'}</td>
