@@ -429,7 +429,7 @@
             <div class="report-type-card" onclick="selectType('financial')">
                 <div class="report-type-icon">💰</div>
                 <div class="report-type-title">التقرير المالي الشامل</div>
-                <div class="report-type-desc">إيرادات + مصروفات + صافي الربح</div>
+                <div class="report-type-desc">مستلم + مصروفات + صافي التدفق النقدي</div>
             </div>
             <div class="report-type-card" onclick="selectType('monthly')">
                 <div class="report-type-icon">📅</div>
@@ -553,11 +553,11 @@
     </div>
 
     <!-- Firebase SDK -->
-    <script src="unified-balance.js?v=034"></script>
+    <script src="unified-balance.js?v=035"></script>
     <script type="module">
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
         import { getAuth, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
-        import { getFirestore, collection, getDocs, doc, getDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+        import { getFirestore, collection, getDocs, doc, getDoc, onSnapshot, query, orderBy, limit } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 
         const firebaseConfig = {
             apiKey: "AIzaSyB8Q9CYIWXPmTdiz3vPiLlPYFxiJu0vE_g",
@@ -586,14 +586,24 @@
                 currentUser = { uid: user.uid, ...userData };
                 setDefaultDates();
                 loadQuickStats();
+                let initial=true,refresh;
+                onSnapshot(query(collection(db,'editHistory'),orderBy('timestamp','desc'),limit(1)),()=>{
+                    if(initial){initial=false;return;}
+                    clearTimeout(refresh);
+                    refresh=setTimeout(()=>{
+                        loadQuickStats();
+                        const report=document.getElementById('reportResults');
+                        if(report?.style.display==='block' && (document.getElementById('reportTypeSelect').value || selectedType) && (document.getElementById('reportTypeSelect').value || selectedType)!=='individual') generateReport();
+                    },700);
+                },e=>console.warn('تعذر تحديث التقارير تلقائياً',e));
             } catch (e) { window.location.href = 'index.html'; }
         });
 
         function setDefaultDates() {
             const today = new Date();
             const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-            document.getElementById('fromDate').value = firstDay.toISOString().split('T')[0];
-            document.getElementById('toDate').value = today.toISOString().split('T')[0];
+            document.getElementById('fromDate').value = _fmtDateInput(firstDay);
+            document.getElementById('toDate').value = _fmtDateInput(today);
         }
 
         // ===== فترات سريعة متحركة =====
@@ -708,7 +718,7 @@
         const REVENUE_PAYMENT_TYPES = [
             'أجرة يومية', 'أجرة شهرية', 'تحصيل مخالفة', 'تحصيل رسوم إقامة',
             'تحصيل رسوم رواتب', 'تحصيل رسوم إيداعات الرواتب', 'دين قديم',
-            'إجازة سنوية', 'تحصيل سلفة من السائق'
+            'تحصيل سلفة من السائق'
         ];
 
         // ===== أنواع دفعات السائقين التي تُحسب مصروفاً =====
@@ -736,32 +746,8 @@
         }
 
         // التصنيف الموحد: الحقول الجديدة لها الأولوية، والصفوف القديمة تبقى مدعومة.
-        function classifyDriverPayment(p) {
-            const kind = p.allocationKind;
-            if (kind === 'currentRent') return (p.contractId || p.sourceContractId) ? 'operatingRevenue' : 'unallocated';
-            if (['oldDebt', 'violation', 'residency', 'advance'].includes(kind)) return 'receivableSettlement';
-            if (kind === 'noncash') return 'noncash';
-            if (kind === 'unallocated') return 'unallocated';
-            if (kind) return 'other';
-            if (['أجرة يومية', 'أجرة شهرية'].includes(p.type)) return 'operatingRevenue';
-            if (['تحصيل مخالفة', 'تحصيل رسوم إقامة', 'دين قديم', 'تحصيل سلفة من السائق'].includes(p.type)) return 'receivableSettlement';
-            if (p.type === 'إجازة سنوية') return 'noncash';
-            if (['تحصيل رسوم رواتب', 'تحصيل رسوم إيداعات الرواتب'].includes(p.type)) return 'salaryIncome';
-            if (['سداد مخالفة', 'سداد رسوم إقامة', 'سلفة إلى السائق'].includes(p.type)) return 'recoverableCost';
-            if (p.type === 'سداد رواتب') return 'salaryExpense';
-            return 'other';
-        }
-
-        function normalizedAllocationParts(payment) {
-            if (payment.status === 'voided') return [];
-            if (Array.isArray(payment.allocations) && payment.allocations.length) {
-                return payment.allocations.map(a => ({ ...a, amount: Number(a.amount ?? a.allocationAmount) || 0 }));
-            }
-            if (payment.allocationKind || payment.obligationId || payment.contractId) {
-                return [{ ...payment, amount: Number(payment.allocationAmount ?? payment.amount) || 0 }];
-            }
-            return [{ ...payment, amount: Number(payment.amount) || 0 }];
-        }
+        function classifyDriverPayment(p) { return _ubCashKind(p); }
+        function normalizedAllocationParts(p) { return _ubCashParts(p); }
 
         function classifyPaymentPart(part, parent) {
             return classifyDriverPayment({ ...parent, ...part, amount: part.amount });
@@ -857,31 +843,32 @@
             const revTotal = revenues.filter(i => !isInternalTransfer(i)).reduce((s,i) => s + (Number(i.amount)||0), 0);
 
             // إيرادات من driverPayments
-            const dpRevItems = driverPayments.filter(p => paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome'].includes(kind)) > 0);
-            const dpRevTotal = driverPayments.reduce((s,p) => s + paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome'].includes(kind)), 0);
+            const dpRevItems = driverPayments.filter(p => paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome','receivableSettlement'].includes(kind)) > 0);
+            const dpRevTotal = driverPayments.reduce((s,p) => s + paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome','receivableSettlement'].includes(kind)), 0);
 
             // مصروفات من expenses collection
             const expTotal = expenses.filter(i => !isInternalTransfer(i)).reduce((s,i) => s + (Number(i.amount)||0), 0);
 
             // مصروفات من driverPayments
-            // تكاليف السائق القابلة للاسترداد حركة ذمم وليست مصروف ربح وخسارة.
-            const dpExpItems = driverPayments.filter(p => paymentPartTotal(p, kind => kind === 'salaryExpense') > 0);
-            const dpExpTotal = driverPayments.reduce((s,p) => s + paymentPartTotal(p, kind => kind === 'salaryExpense'), 0);
+            // مبالغ دفعتها الشركة عن السائق تدخل ضمن الخارج النقدي لا الربح التشغيلي.
+            const dpExpItems = driverPayments.filter(p => paymentPartTotal(p, kind => ['recoverableCost','salaryExpense'].includes(kind)) > 0);
+            const dpExpTotal = driverPayments.reduce((s,p) => s + paymentPartTotal(p, kind => ['recoverableCost','salaryExpense'].includes(kind)), 0);
 
             const totalRevenues = revTotal + dpRevTotal;
             const totalExpenses = expTotal + dpExpTotal;
             const netProfit = totalRevenues - totalExpenses;
+            const cash = _ubCash(revenues,expenses,driverPayments);
 
             // تجميع مصروفات حسب النوع
             const expByType = {};
-            expenses.forEach(e => {
+            expenses.filter(e=>!isInternalTransfer(e)).forEach(e => {
                 const t = e.type || 'أخرى';
                 expByType[t] = (expByType[t]||0) + (e.amount||0);
             });
             dpExpItems.forEach(e => {
                 normalizedAllocationParts(e).forEach(part => {
                     const kind = classifyPaymentPart(part, e);
-                    if (kind === 'salaryExpense') expByType[part.type || e.type] = (expByType[part.type || e.type]||0) + part.amount;
+                    if (['recoverableCost','salaryExpense'].includes(kind)) expByType[part.type || e.type] = (expByType[part.type || e.type]||0) + part.amount;
                 });
             });
 
@@ -890,9 +877,11 @@
             const maxExp = Math.max(...expTypeItems.map(i=>i.value), 1);
 
             let html = summaryCards([
-                { title: 'إجمالي الإيرادات',  value: formatAmount(totalRevenues), cls: 'positive' },
+                { title:'الإيرادات', value:formatAmount(cash.income),cls:'positive' },
+                { title:'تحصيل مستحقات', value:formatAmount(cash.receivableSettlement),cls:'positive' },
+                { title: 'إجمالي المستلم',  value: formatAmount(totalRevenues), cls: 'positive' },
                 { title: 'إجمالي المصروفات',  value: formatAmount(totalExpenses), cls: 'negative' },
-                { title: 'صافي الربح',         value: formatAmount(netProfit),     cls: netProfit >= 0 ? 'positive' : 'negative' },
+                { title: 'صافي التدفق النقدي',         value: formatAmount(netProfit),     cls: netProfit >= 0 ? 'positive' : 'negative' },
                 { title: 'عدد المعاملات',      value: (revenues.length + expenses.length + driverPayments.length).toString(), cls: 'info' }
             ]);
 
@@ -904,7 +893,7 @@
                 { title: 'إيرادات مباشرة',       value: formatAmount(revTotal),   cls: 'positive' },
                 { title: 'تحصيل من السائقين',    value: formatAmount(dpRevTotal), cls: 'positive' },
                 { title: 'مصروفات مباشرة',       value: formatAmount(expTotal),   cls: 'negative' },
-                { title: 'سداد للسائقين',        value: formatAmount(dpExpTotal), cls: 'negative' }
+                { title: 'مدفوع عن السائقين',        value: formatAmount(dpExpTotal), cls: 'negative' }
             ]);
 
             return html;
@@ -925,16 +914,16 @@
                 if (!d) return;
                 const key = getMonthKey(d);
                 if (!months[key]) months[key] = { rev: 0, exp: 0 };
-                months[key][type] += (item.amount || 0);
+                months[key][type] += Number(item.amount || 0);
             };
             const addPaymentParts = (payment, predicate, bucket) => normalizedAllocationParts(payment)
                 .filter(part => predicate(classifyPaymentPart(part, payment)))
                 .forEach(part => addToMonth({ ...payment, ...part }, bucket));
 
             revenues.filter(i => !isInternalTransfer(i)).forEach(i => addToMonth(i, 'rev'));
-            driverPayments.forEach(p => addPaymentParts(p, kind => ['operatingRevenue', 'salaryIncome'].includes(kind), 'rev'));
+            driverPayments.forEach(p => addPaymentParts(p, kind => ['operatingRevenue', 'salaryIncome','receivableSettlement'].includes(kind), 'rev'));
             expenses.filter(i => !isInternalTransfer(i)).forEach(i => addToMonth(i, 'exp'));
-            driverPayments.forEach(p => addPaymentParts(p, kind => kind === 'salaryExpense', 'exp'));
+            driverPayments.forEach(p => addPaymentParts(p, kind => ['recoverableCost','salaryExpense'].includes(kind), 'exp'));
 
             const sortedMonths = Object.keys(months).sort();
             if (!sortedMonths.length) return '<div class="no-data">لا توجد بيانات في هذه الفترة</div>';
@@ -943,7 +932,7 @@
             const totalExp = sortedMonths.reduce((s,k) => s + months[k].exp, 0);
 
             let html = summaryCards([
-                { title: 'إجمالي الإيرادات',  value: formatAmount(totalRev), cls: 'positive' },
+                { title: 'إجمالي المستلم',  value: formatAmount(totalRev), cls: 'positive' },
                 { title: 'إجمالي المصروفات',  value: formatAmount(totalExp), cls: 'negative' },
                 { title: 'صافي الفترة',        value: formatAmount(totalRev - totalExp), cls: (totalRev-totalExp)>=0?'positive':'negative' },
                 { title: 'عدد الأشهر',         value: sortedMonths.length.toString(), cls: 'info' }
@@ -960,7 +949,7 @@
             });
 
             html += `<div class="report-section-title">📅 تفصيل شهري</div>`;
-            html += buildTable(['الشهر','الإيرادات','المصروفات','صافي الربح'], rows);
+            html += buildTable(['الشهر','الإيرادات','المصروفات','صافي التدفق النقدي'], rows);
 
             // رسم بياني للإيرادات
             const barItems = sortedMonths.map(k => ({ label: getMonthLabel(k), value: months[k].rev }));
@@ -1110,15 +1099,15 @@
                 fetchInRange('driverPayments', from, to)
             ]);
 
-            const dpExpItems = driverPayments.filter(p => paymentPartTotal(p, kind => kind === 'salaryExpense') > 0);
+            const dpExpItems = driverPayments.filter(p => paymentPartTotal(p, kind => ['recoverableCost','salaryExpense'].includes(kind)) > 0);
 
-            const expTotal = expenses.reduce((s,i) => s+(i.amount||0), 0);
-            const dpExpTotal = driverPayments.reduce((s,p) => s + paymentPartTotal(p, kind => kind === 'salaryExpense'), 0);
+            const expTotal = expenses.filter(e=>!isInternalTransfer(e)).reduce((s,i) => s+(i.amount||0), 0);
+            const dpExpTotal = driverPayments.reduce((s,p) => s + paymentPartTotal(p, kind => ['recoverableCost','salaryExpense'].includes(kind)), 0);
             const total = expTotal + dpExpTotal;
 
             // تجميع حسب النوع
             const byType = {};
-            expenses.forEach(e => {
+            expenses.filter(e=>!isInternalTransfer(e)).forEach(e => {
                 const t = e.type || 'أخرى';
                 byType[t] = (byType[t]||0) + (e.amount||0);
             });
@@ -1133,7 +1122,7 @@
             let html = summaryCards([
                 { title: 'إجمالي المصروفات',    value: formatAmount(total),    cls: 'negative' },
                 { title: 'مصروفات مباشرة',      value: formatAmount(expTotal),  cls: 'negative' },
-                { title: 'سداد للسائقين',       value: formatAmount(dpExpTotal), cls: 'negative' },
+                { title: 'مدفوع عن السائقين',       value: formatAmount(dpExpTotal), cls: 'negative' },
                 { title: 'عدد المصروفات',       value: (expenses.length + dpExpItems.length).toString(), cls: 'info' }
             ]);
 
@@ -1178,14 +1167,15 @@
                 fetchInRange('driverPayments', from, to)
             ]);
 
-            const dpRevItems = driverPayments.filter(p => paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome'].includes(kind)) > 0);
+            const dpRevItems = driverPayments.filter(p => paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome','receivableSettlement'].includes(kind)) > 0);
             const revTotal   = revenues.filter(i => !isInternalTransfer(i)).reduce((s,i) => s+(Number(i.amount)||0), 0);
-            const dpRevTotal = dpRevItems.reduce((s,i) => s+(Number(i.amount)||0), 0);
+            const cash=_ubCash(revenues,[],driverPayments);
+            const dpRevTotal = cash.received-revTotal;
             const total = revTotal + dpRevTotal;
 
             // تجميع حسب النوع
             const byType = {};
-            revenues.forEach(r => {
+            revenues.filter(r=>!isInternalTransfer(r)).forEach(r => {
                 const t = r.source || r.type || 'إيراد مباشر';
                 byType[t] = (byType[t]||0) + (r.amount||0);
             });
@@ -1198,7 +1188,9 @@
             const maxVal = Math.max(...typeItems.map(i=>i.value), 1);
 
             let html = summaryCards([
-                { title: 'إجمالي الإيرادات',     value: formatAmount(total),    cls: 'positive' },
+                { title:'الإيرادات',value:formatAmount(cash.income),cls:'positive' },
+                { title:'تحصيل مستحقات',value:formatAmount(cash.receivableSettlement),cls:'positive' },
+                { title: 'إجمالي المستلم',     value: formatAmount(total),    cls: 'positive' },
                 { title: 'إيرادات مباشرة',       value: formatAmount(revTotal),  cls: 'positive' },
                 { title: 'تحصيل من السائقين',    value: formatAmount(dpRevTotal), cls: 'positive' },
                 { title: 'عدد الإيرادات',        value: (revenues.length + dpRevItems.length).toString(), cls: 'info' }
@@ -1218,7 +1210,7 @@
                 ...dpRevItems.map(p => [
                     formatDate(getItemDate(p)),
                     p.type,
-                    `<span class="amount-positive">${formatAmount(paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome'].includes(kind)))}</span>`,
+                    `<span class="amount-positive">${formatAmount(paymentPartTotal(p, kind => ['operatingRevenue', 'salaryIncome','receivableSettlement'].includes(kind)))}</span>`,
                     p.description || '—',
                     p.driverName || '—'
                 ])
@@ -1238,28 +1230,17 @@
             const rows = [];
             let opening = 0, created = 0, settled = 0, remaining = 0;
             drivers.forEach(driver => {
-                (Array.isArray(driver.oldDebtDetails) ? driver.oldDebtDetails : []).forEach((obligation, index) => {
-                    const original = Number(obligation.originalAmount) || 0;
-                    const linked = payments.filter(p => p.driverId === driver.id &&
-                        normalizedAllocationParts(p).some(part =>
-                            (part.allocationKind === 'oldDebt' && part.obligationId === obligation.id) ||
-                            (!part.allocationKind && part.type === 'دين قديم' && (!obligation.contractId || part.contractId === obligation.contractId))));
-                    const periodSettled = linked.filter(p => {
-                        const d = getItemDate(p);
-                        return d && d >= start && d <= end;
-                    }).reduce((s,p) => s + paymentPartTotal(p, (kind, part) =>
-                        kind === 'receivableSettlement' && (!part.obligationId || part.obligationId === obligation.id)), 0);
-                    const adjustments = (Array.isArray(obligation.adjustments) ? obligation.adjustments : [])
-                        .filter(a => a.status !== 'voided')
-                        .reduce((s,a) => s + (Number(a.amount) || 0), 0);
-                    const paidTotal = linked.reduce((s,p) => s + paymentPartTotal(p, (kind, part) =>
-                        kind === 'receivableSettlement' && (!part.obligationId || part.obligationId === obligation.id)), 0);
-                    const balance = Math.max(0, original + adjustments - paidTotal);
-                    const createdDate = getItemDate(obligation);
-                    if (createdDate && createdDate < start) opening += balance + periodSettled;
-                    else created += original;
-                    settled += periodSettled;
-                    remaining += balance;
+                const before=calculateDriverDebtDetailed(driver.id,driver,payments,new Date(+start-1));
+                const after=calculateDriverDebtDetailed(driver.id,driver,payments,end);
+                const details = result => result.oldDebtDetails.length ? result.oldDebtDetails : result.oldDebtsInitial>0 ? [{id:'legacy',contractLabel:'دين قديم بلا تفصيل',derivedOpeningAmount:result.oldDebtsInitial,remainingAmount:result.oldDebts}] : [];
+                details(after).forEach((obligation,index)=>{
+                    const prior=details(before).find(o=>o.id===obligation.id);
+                    const original=obligation.derivedOpeningAmount;
+                    const balance=obligation.remainingAmount;
+                    const openingAmount=prior?.remainingAmount||0;
+                    const added=prior?0:original;
+                    const periodSettled=_ubMoney(openingAmount+added-balance);
+                    opening+=openingAmount; created+=added; settled+=periodSettled; remaining+=balance;
                     rows.push([
                         driver.name || driver.employeeNumber || '—',
                         obligation.contractLabel || obligation.contractId || `بند ${index + 1}`,
@@ -1280,7 +1261,7 @@
             html += `<div class="report-section-title">📋 كشف كل بند دين ومصدره</div>`;
             html += buildTable(['السائق','العقد المصدر','الفترة','أصل الدين','المسدد بالفترة','المتبقي','الحالة'], rows,
                 'لا توجد بنود دين مفصلة. السجلات القديمة التي لا تحتوي oldDebtDetails تحتاج مراجعة.');
-            html += `<p style="color:#6b7280;font-size:0.82rem;margin-top:1rem;">يتم عرض الدفعات الصريحة allocationKind=oldDebt وربطها بالعقد، مع دعم دفعات «دين قديم» القديمة بدون تغيير بياناتها.</p>`;
+            html += `<p style="color:#6b7280;font-size:0.82rem;margin-top:1rem;">الأرصدة تقديرية حسب العقود الحالية وتواريخ الدفعات السارية، وتشمل التسويات السابقة المرتبطة بكل عقد.</p>`;
             return html;
         }
 
@@ -1289,7 +1270,7 @@
             const driverPayments = await fetchInRange('driverPayments', from, to);
 
             const incomeItems  = driverPayments.filter(p => SALARY_INCOME_TYPES.includes(p.type));
-            const expenseItems = driverPayments.filter(p => SALARY_EXPENSE_TYPES.includes(p.type));
+            const expenseItems = driverPayments.filter(p => SALARY_EXPENSE_TYPES.includes(p.type)).concat((await fetchInRange('expenses',from,to)).filter(x=>x.type==='مصاريف إيداعات الرواتب'));
 
             const totalIncome  = incomeItems.reduce((s,i) => s+(i.amount||0), 0);
             const totalExpense = expenseItems.reduce((s,i) => s+(i.amount||0), 0);
@@ -1373,48 +1354,16 @@
 
             const movements = [];
 
-            // إيرادات مباشرة → تزيد حساب رامي
-            revenues.forEach(r => {
-                movements.push({
-                    date: getItemDate(r),
-                    type: 'إيراد مباشر',
-                    description: r.source || r.description || '—',
-                    amount: r.amount || 0,
-                    direction: 'in'
-                });
-            });
-
-            // مصروفات مباشرة → تنقص حساب رامي
-            expenses.forEach(e => {
-                movements.push({
-                    date: getItemDate(e),
-                    type: e.type || 'مصروف',
-                    description: e.description || '—',
-                    amount: e.amount || 0,
-                    direction: 'out'
-                });
-            });
-
-            // دفعات السائقين
-            driverPayments.forEach(p => {
-                if (REVENUE_PAYMENT_TYPES.includes(p.type)) {
-                    movements.push({
-                        date: getItemDate(p),
-                        type: p.type,
-                        description: p.driverName || p.description || '—',
-                        amount: p.amount || 0,
-                        direction: 'in'
-                    });
-                } else if (EXPENSE_PAYMENT_TYPES.includes(p.type)) {
-                    movements.push({
-                        date: getItemDate(p),
-                        type: p.type,
-                        description: p.driverName || p.description || '—',
-                        amount: p.amount || 0,
-                        direction: 'out'
-                    });
-                }
-            });
+            // التحويل يغيّر حساب رامي فقط ولا يدخل في الإيرادات والمصروفات.
+            const add=(x,type,direction,amount=x.amount)=>movements.push({date:getItemDate(x),type,
+                description:x.driverName || x.source || x.description || '—',amount:Number(amount||0),direction});
+            revenues.forEach(x=>add(x,isInternalTransfer(x)?x.type:'إيراد مباشر',isInternalTransfer(x)?'out':'in'));
+            expenses.filter(x=>x.type!=='سحب فهد').forEach(x=>add(x,x.type||'مصروف',isInternalTransfer(x)?'in':'out'));
+            driverPayments.forEach(p=>_ubCashParts(p).forEach(a=>{
+                const kind=_ubCashKind({...p,...a});
+                if(['operatingRevenue','receivableSettlement','salaryIncome'].includes(kind)) add(p,p.type,'in',a.amount);
+                if(kind==='recoverableCost') add(p,p.type,'out',a.amount);
+            }));
 
             movements.sort((a,b) => (a.date||0) - (b.date||0));
 
@@ -1451,39 +1400,11 @@
                     fetchAll('revenues'), fetchAll('expenses'),
                     fetchAll('driverPayments'), fetchAll('drivers')
                 ]);
-                let bankBalance = 0;
-                allRevenues.forEach(r => bankBalance += (r.amount||0));
-                allExpenses.forEach(e => bankBalance -= (e.amount||0));
-                allDP.forEach(p => {
-                    if (REVENUE_PAYMENT_TYPES.includes(p.type)) bankBalance += (p.amount||0);
-                    if (EXPENSE_PAYMENT_TYPES.includes(p.type)) bankBalance -= (p.amount||0);
-                });
-                let totalDebt = 0;
-                allDrivers.forEach(d => {
-                    const dp = allDP.filter(p => p.driverId === d.id);
-                    const debt = calcDriverDebtSimple(dp);
-                    if (debt > 0) totalDebt += debt;
-                });
-                let salaryBalance = 0;
-                allDP.forEach(p => {
-                    if (SALARY_INCOME_TYPES.includes(p.type)) salaryBalance += (p.amount||0);
-                    if (SALARY_EXPENSE_TYPES.includes(p.type)) salaryBalance -= (p.amount||0);
-                });
+                const {bankBalance,totalDriverDebts:totalDebt,salaryBalance}=calculateUnifiedBalances(allRevenues,allExpenses,allDP,allDrivers);
                 const now = new Date();
-                const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-                const today = now.toISOString().split('T')[0];
-                const [mRevs, mExps, mDP] = await Promise.all([
-                    fetchInRange('revenues', monthStart, today),
-                    fetchInRange('expenses', monthStart, today),
-                    fetchInRange('driverPayments', monthStart, today)
-                ]);
-                let monthRev = mRevs.reduce((s,r)=>s+(r.amount||0),0);
-                let monthExp = mExps.reduce((s,e)=>s+(e.amount||0),0);
-                mDP.forEach(p => {
-                    if (REVENUE_PAYMENT_TYPES.includes(p.type) && p.type !== 'إجازة سنوية') monthRev += (p.amount||0);
-                    if (EXPENSE_PAYMENT_TYPES.includes(p.type)) monthExp += (p.amount||0);
-                });
-                const monthNet = monthRev - monthExp;
+                const today=now.toLocaleDateString('sv-SE',{timeZone:'Asia/Kuwait'});
+                const inMonth=x=>{const date=getItemDate(x)?.toLocaleDateString('sv-SE',{timeZone:'Asia/Kuwait'});return date && date.slice(0,7)===today.slice(0,7) && date<=today;};
+                const monthNet=_ubCash(allRevenues.filter(inMonth),allExpenses.filter(inMonth),allDP.filter(inMonth)).net;
                 const cards = [
                     { title: '💰 حساب رامي الكلي',        value: formatAmount(bankBalance), color: bankBalance >= 0 ? '#059669' : '#dc2626' },
                     { title: '⚠️ إجمالي ديون السائقين',   value: formatAmount(totalDebt),   color: '#d97706' },
@@ -1496,16 +1417,6 @@
                         <div style="font-size:1.35rem;font-weight:800;color:${c.color};">${c.value}</div>
                     </div>`).join('');
             } catch(e) { console.error('quickStats error:', e); }
-        }
-
-        // حساب دين السائق المبسط
-        function calcDriverDebtSimple(payments) {
-            let debt = 0;
-            payments.forEach(p => {
-                if (['أجرة يومية','أجرة شهرية','سداد مخالفة','سداد رسوم إقامة','دين قديم','سلفة إلى السائق'].includes(p.type)) debt += (p.amount||0);
-                if (['تحصيل مخالفة','تحصيل رسوم إقامة','إجازة سنوية','تحصيل سلفة من السائق'].includes(p.type)) debt -= (p.amount||0);
-            });
-            return debt;
         }
 
         // Same inclusive payment window and allocation/contract rules as periods[] in unified-balance.js.
@@ -1563,11 +1474,11 @@
                     <div>🚗 ${driver.carPlate||driver.assignedCar||'—'}</div>
                     <div>📋 ${driver.contractType==='monthly'?'عقد شهري':'عقد يومي'}</div>
                     <div>💰 الأجرة الحالية: ${formatAmount(rentNow)}${driver.contractType==='monthly'?' / شهر':' / يوم'}</div>
-                    <div>${(driver.contractStatus==='active'||driver.status==='active')?'🟢 نشط':'🔴 غير نشط'}</div>
+                    <div>${(st && !st.contractEnded && st.status!=='بلا عقد' && driver.isActive!==false)?'🟢 نشط':'🔴 غير نشط'}</div>
                 </div></div>`;
 
             // ===== تفصيل العقود ضمن الفترة المحددة =====
-            html += `<div class="report-section-title">📆 أداء الفترة المحددة (${formatDate(winStart)} — ${formatDate(winEnd)})</div>`;
+            html += `<div class="report-section-title">📆 أداء الفترة مع الإجازات وقبل السداد اللاحق (${formatDate(winStart)} — ${formatDate(winEnd)})</div>`;
             const periodRows = [];
             let wExpSum = 0, wPaidSum = 0;
             if (st && st.periods && st.periods.length) {
@@ -1586,11 +1497,11 @@
                         const dFrom = Math.max(0, Math.floor((ovS - pS) / 86400000));
                         wExp = Math.max(0, (dTo - dFrom)) * (p.rate||0);
                     }
-                    const wPaid = reportPeriodPaid(dpAll, ovS, ovE, p.contractId);
+                    const wPaid = _ubCovered(dpAll,ovS,ovE,p.contractId).total;
                     wExpSum += wExp; wPaidSum += wPaid;
                     const diff = wExp - wPaid;
                     const diffCell = diff > 0.0005
-                        ? `<span class="amount-negative">باقٍ ${formatAmount(diff)}</span>`
+                        ? `<span class="amount-negative">فرق الفترة قبل التسويات اللاحقة ${formatAmount(diff)}</span>`
                         : (diff < -0.0005 ? `<span class="amount-positive">زائد ${formatAmount(-diff)}</span>` : '<span style="color:#16a34a;">مكتمل ✓</span>');
                     periodRows.push([
                         `${p.contractType==='monthly'?'شهري':'يومي'}${p.isImplicit?' (ضمني)':''}`,
@@ -1754,7 +1665,7 @@
             const debtList = [];
             drivers.forEach(d => {
                 const dp = allDP.filter(p => p.driverId === d.id);
-                const debt = calcDriverDebtSimple(dp);
+                const debt = calculateDriverDebt(d.id,d,dp);
                 if (debt > 0) debtList.push({ driver: d, debt });
             });
             debtList.sort((a,b) => b.debt - a.debt);
@@ -1792,7 +1703,7 @@
             ]);
             const dpExpItems = driverPayments.filter(p => EXPENSE_PAYMENT_TYPES.includes(p.type));
             const byType = {};
-            expenses.forEach(e => { const t=e.type||'أخرى'; byType[t]=(byType[t]||0)+(e.amount||0); });
+            expenses.filter(e=>!isInternalTransfer(e)).forEach(e => { const t=e.type||'أخرى'; byType[t]=(byType[t]||0)+(e.amount||0); });
             dpExpItems.forEach(e => { byType[e.type]=(byType[e.type]||0)+(e.amount||0); });
             const total = Object.values(byType).reduce((s,v)=>s+v,0);
             const typeItems = Object.entries(byType).map(([k,v])=>({ label:k, value:v, pct:total>0?(v/total*100).toFixed(1):0 })).sort((a,b)=>b.value-a.value);

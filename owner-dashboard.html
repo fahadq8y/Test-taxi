@@ -351,7 +351,7 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
   <!-- Chart.js للجداول البيانية في مودال السائق -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-  <script src="unified-balance.js?v=034"></script>
+  <script src="unified-balance.js?v=035"></script>
   <script src="audit-history.js?v=202610-changes-default"></script>
   <link rel="stylesheet" href="owner-balance-provenance.css?v=202610-owner-provenance">
   <script src="driver-transfer-status.js?v=001"></script>
@@ -494,6 +494,7 @@
     const db = firebase.firestore();
     // نراقب آخر 50 سجل في editHistory
     if (gLiveUnsub) gLiveUnsub();
+    let financialReload,firstAudit=true;
     gLiveUnsub = db.collection('editHistory').orderBy('timestamp','desc').limit(50)
       .onSnapshot(snap => {
         snap.docChanges().forEach(ch => {
@@ -518,7 +519,11 @@
         snap.docs.forEach(doc => cached.set(doc.id,{...doc.data(),id:doc.id}));
         gEditHistory = [...cached.values()];
         window.dispatchEvent(new CustomEvent('owner-history-updated'));
-        // (ما نعيد تحميل كل شي الا في auto-refresh)
+        if (!firstAudit && snap.docChanges().some(ch=>['driver','driverPayment','expense','revenue','contract','oldDebts','archive','restore'].includes(ch.doc.data().recordType))) {
+            clearTimeout(financialReload);
+            financialReload=setTimeout(()=>{if(firebase.auth().currentUser) loadAllData()},600);
+        }
+        firstAudit=false;
       }, err => console.error('snapshot err', err));
   }
   function startAutoRefresh() {
@@ -555,7 +560,7 @@
   }
 
   function debtAuditSummary() {
-    const missingSource = gDrivers.filter(d => Number(d.oldDebts || 0) > 0 && (!Array.isArray(d.oldDebtDetails) || !d.oldDebtDetails.length)).length;
+    const missingSource = gDrivers.filter(d => unverifiedDebt(d)>0).length;
     const active = p => String(p.status || '').toLowerCase() !== 'voided';
     const parts = p => {
       if (!active(p)) return [];
@@ -710,148 +715,20 @@
   }
 
   /* ===== الدين باستخدام contractHistory (إصلاح #022: realContracts pattern) ===== */
-  function calcDebtSplit(driverId, driver) {
-    const payments = gPayments.filter(p => p.driverId === driverId);
-    const today = new Date();
-    let expectedRent = 0;
-    // #022: استخراج العقود الحقيقية فقط (تجاهل التعديلات والمخفية)
-    const realContracts = (driver.contractHistory || []).filter(c =>
-      c.note !== 'تعديل عقد' && c.type !== 'تعديل' && c.hidden !== true
-    );
-    if (realContracts.length > 0) {
-      realContracts.forEach((c, idx) => {
-        const pStart = toDate(c.startDate);
-        if (!pStart || pStart > today) return;
-        let pEnd = idx < realContracts.length-1 ? (toDate(realContracts[idx+1].startDate)||today) : today;
-        if (pEnd > today) pEnd = today;
-        if (idx === realContracts.length-1) {
-          const cEnd = toDate(driver.contractEndDate);
-          if (cEnd && pEnd > cEnd) pEnd = cEnd;
-        }
-        if (c.contractType === 'daily') {
-          const days = Math.max(0, Math.floor((pEnd - pStart)/86400000));
-          expectedRent += days * parseFloat(c.dailyRent||0);
-        } else {
-          const months = Math.max(0, (pEnd.getFullYear()-pStart.getFullYear())*12 + (pEnd.getMonth()-pStart.getMonth()));
-          expectedRent += months * parseFloat(c.monthlyPayment||0);
-        }
-      });
-      // 🔧 #022b: اكتشاف العقد الضمني (driver الحالي يختلف عن آخر سجل)
-      const lastRC = realContracts[realContracts.length-1];
-      const lastType = lastRC.contractType;
-      const lastRate = lastType==='daily' ? parseFloat(lastRC.dailyRent||0) : parseFloat(lastRC.monthlyPayment||0);
-      const drvType = driver.contractType || 'daily';
-      const drvRate = drvType==='daily' ? parseFloat(driver.dailyRent||driver.dailyWage||0) : parseFloat(driver.monthlyPayment||0);
-      if (drvType !== lastType || drvRate !== lastRate) {
-        let iStart = toDate(lastRC.endDate);
-        const drvStart = toDate(driver.contractStartDate);
-        if (drvStart && (!iStart || drvStart > iStart)) iStart = drvStart;
-        if (iStart && iStart < today) {
-          let iEnd = toDate(driver.contractEndDate);
-          iEnd = (iEnd && today > iEnd) ? iEnd : today;
-          if (iEnd > today) iEnd = today;
-          if (drvType === 'daily') {
-            const d = Math.max(0, Math.floor((iEnd - iStart)/86400000));
-            expectedRent += d * drvRate;
-          } else {
-            const m = Math.max(0, (iEnd.getFullYear()-iStart.getFullYear())*12 + (iEnd.getMonth()-iStart.getMonth()));
-            expectedRent += m * drvRate;
-          }
-        }
-      }
-    } else {
-      const cStart = toDate(driver.contractStartDate) || toDate(driver.createdAt) || today;
-      let pEnd = toDate(driver.contractEndDate); if (!pEnd || pEnd > today) pEnd = today;
-      if (driver.contractType === 'monthly') {
-        const months = Math.max(0, (pEnd.getFullYear()-cStart.getFullYear())*12 + (pEnd.getMonth()-cStart.getMonth()));
-        expectedRent = months * parseFloat(driver.monthlyPayment||0);
-      } else {
-        const days = Math.max(0, Math.floor((pEnd - cStart)/86400000));
-        expectedRent = days * parseFloat(driver.dailyRent||driver.dailyWage||0);
-      }
-    }
-    const rentPaid = payments.filter(p => RENT_TYPES.includes(p.type)).reduce((s,p) => s+parseFloat(p.amount||0), 0);
-    const current = Math.max(0, expectedRent - rentPaid);
-    const old = parseFloat(driver.oldDebts||0);
-    return { current, old, total: current + old };
-  }
-
-  /* ===== الدين عند تاريخ معيّن - إصلاح #022: realContracts pattern ===== */
+  function calcDebtSplit(driverId, driver) { return getDetailedSplit(driver); }
+  // Reconstructed from the current ledger, not a historical audit snapshot.
   function calcDebtAtDate(driver, atDate) {
-    const payments = gPayments.filter(p => {
-      const d = toDate(p.date);
-      return p.driverId === driver.id && d && d <= atDate;
-    });
-    let expectedRent = 0;
-    const realContracts = (driver.contractHistory || []).filter(c =>
-      c.note !== 'تعديل عقد' && c.type !== 'تعديل' && c.hidden !== true
-    );
-    if (realContracts.length > 0) {
-      realContracts.forEach((c, idx) => {
-        const pStart = toDate(c.startDate);
-        if (!pStart || pStart > atDate) return;
-        let pEnd = idx < realContracts.length-1 ? (toDate(realContracts[idx+1].startDate)||atDate) : atDate;
-        if (pEnd > atDate) pEnd = atDate;
-        if (idx === realContracts.length-1) {
-          const cEnd = toDate(driver.contractEndDate);
-          if (cEnd && pEnd > cEnd) pEnd = cEnd;
-        }
-        if (c.contractType === 'daily') {
-          const days = Math.max(0, Math.floor((pEnd - pStart)/86400000));
-          expectedRent += days * parseFloat(c.dailyRent||0);
-        } else {
-          const months = _completedMonthsAnchored(pStart, pEnd);
-          expectedRent += months * parseFloat(c.monthlyPayment||0);
-        }
-      });
-      // 🔧 #022b: العقد الضمني عند تاريخ معيّن
-      const lastRC = realContracts[realContracts.length-1];
-      const lastType = lastRC.contractType;
-      const lastRate = lastType==='daily' ? parseFloat(lastRC.dailyRent||0) : parseFloat(lastRC.monthlyPayment||0);
-      const drvType = driver.contractType || 'daily';
-      const drvRate = drvType==='daily' ? parseFloat(driver.dailyRent||driver.dailyWage||0) : parseFloat(driver.monthlyPayment||0);
-      if (drvType !== lastType || drvRate !== lastRate) {
-        let iStart = toDate(lastRC.endDate);
-        const drvStart = toDate(driver.contractStartDate);
-        if (drvStart && (!iStart || drvStart > iStart)) iStart = drvStart;
-        if (iStart && iStart < atDate) {
-          let iEnd = toDate(driver.contractEndDate);
-          iEnd = (iEnd && atDate > iEnd) ? iEnd : atDate;
-          if (iEnd > atDate) iEnd = atDate;
-          if (drvType === 'daily') {
-            const d = Math.max(0, Math.floor((iEnd - iStart)/86400000));
-            expectedRent += d * drvRate;
-          } else {
-            const m = _completedMonthsAnchored(iStart, iEnd);
-            expectedRent += m * drvRate;
-          }
-        }
-      }
-    } else {
-      const cStart = toDate(driver.contractStartDate) || toDate(driver.createdAt) || atDate;
-      let pEnd = toDate(driver.contractEndDate); if (!pEnd || pEnd > atDate) pEnd = atDate;
-      if (driver.contractType === 'monthly') {
-        const months = _completedMonthsAnchored(cStart, pEnd);
-        expectedRent = months * parseFloat(driver.monthlyPayment||0);
-      } else {
-        const days = Math.max(0, Math.floor((pEnd - cStart)/86400000));
-        expectedRent = days * parseFloat(driver.dailyRent||driver.dailyWage||0);
-      }
-    }
-    const rentPaid = payments.filter(p => RENT_TYPES.includes(p.type)).reduce((s,p) => s+parseFloat(p.amount||0), 0);
-    return Math.max(0, expectedRent - rentPaid) + parseFloat(driver.oldDebts||0);
+    return calculateDriverDebtDetailed(driver.id,driver,gPayments,atDate).totalDebt;
   }
 
   function getLastPaymentDate(driverId) {
-    const ds = gPayments.filter(p => p.driverId===driverId && RENT_TYPES.includes(p.type))
-      .map(p => toDate(p.date)).filter(Boolean).sort((a,b) => b-a);
-    return ds.length ? ds[0] : null;
+    return gDriverMap[driverId] ? detailed(gDriverMap[driverId]).lastPayment : null;
   }
 
   /* ===== Regularity مرجّحة بالمبلغ ===== */
   function calcRegularity(driver) {
     const today = new Date(); const WEEKS = 8;
-    const drvPays = gPayments.filter(p => p.driverId===driver.id && RENT_TYPES.includes(p.type));
+    const drvPays = gPayments.filter(p => p.status!=='voided' && p.driverId===driver.id && RENT_TYPES.includes(p.type));
     const rate = getWeeklyRate(driver);
     const cStart = toDate(driver.contractStartDate) || toDate(driver.createdAt);
     let totalScore = 0, validCount = 0;
@@ -917,14 +794,8 @@
 
   /* ===== ربحية صافية للسائق ===== */
   function calcDriverProfit(driver) {
-    const drvPays = gPayments.filter(p => p.driverId===driver.id);
-    const rentReceived = drvPays.filter(p => RENT_TYPES.includes(p.type)).reduce((s,p)=>s+parseFloat(p.amount||0),0);
-    const otherPays = drvPays.filter(p => !RENT_TYPES.includes(p.type)).reduce((s,p)=>s+parseFloat(p.amount||0),0);
-    const expForDrv = gExpenses.filter(e => e.driverId===driver.id).reduce((s,e)=>s+parseFloat(e.amount||e.expenseAmount||0),0);
-    const revForDrv = gRevenues.filter(r => r.driverId===driver.id).reduce((s,r)=>s+parseFloat(r.amount||r.revenueAmount||0),0);
-    const totalIn = rentReceived + otherPays + revForDrv;
-    const totalOut = expForDrv;
-    return { totalIn, totalOut, netProfit: totalIn - totalOut, rentReceived, expForDrv, revForDrv };
+    const cash=_ubCash(gRevenues.filter(r=>r.driverId===driver.id),gExpenses.filter(e=>e.driverId===driver.id),gPayments.filter(p=>p.driverId===driver.id));
+    return {totalIn:cash.received,totalOut:cash.spent,netProfit:cash.net,rentReceived:cash.operatingRevenue,expForDrv:cash.spent,revForDrv:_ubMoney(cash.received-cash.operatingRevenue)};
   }
 
   /* ================= HELPERS للوحة الجديدة ================= */
@@ -935,7 +806,7 @@
     return { monday: mon, sunday: sun };
   }
   function dateInRange(v, start, end) { const d = toDate(v); return d && d >= start && d <= end; }
-  function sumPays(filterFn) { return gPayments.filter(filterFn).reduce((s,p)=>s+parseFloat(p.amount||0),0); }
+  function sumPays(filterFn) { return gPayments.filter(p=>isIncomingPayment(p)&&filterFn(p)).reduce((s,p)=>s+parseFloat(p.amount||0),0); }
   function regBar(pct) {
     const color = pct>=80?'#3fb950':pct>=50?'#d29922':'#f85149';
     return `<div style="background:#21262d;border-radius:6px;height:14px;width:64px;display:inline-block;vertical-align:middle;overflow:hidden;">
@@ -1085,7 +956,7 @@
       else counts.green++;
       const lastPay = getLastPaymentDate(d.id);
       const daysSince = lastPay ? Math.floor((today-lastPay)/86400000) : 9999;
-      const drvPays = gPayments.filter(p => p.driverId===d.id && RENT_TYPES.includes(p.type));
+      const drvPays = gPayments.filter(p => p.status!=='voided' && p.driverId===d.id && RENT_TYPES.includes(p.type));
       const cStart = toDate(d.contractStartDate)||toDate(d.createdAt);
       const rate = getWeeklyRate(d);
       const cells = weeks.map(w => {
@@ -1150,7 +1021,7 @@
       const cEnd = toDate(d.contractEndDate);
       const activeThisWeek = (!cStart || cStart <= wk.sunday) && (!cEnd || cEnd >= wk.monday);
       const expected = activeThisWeek ? getWeeklyRate(d) : 0;
-      const paid = gPayments.filter(p => p.driverId===d.id && RENT_TYPES.includes(p.type) && dateInRange(p.date, wk.monday, wk.sunday))
+      const paid = gPayments.filter(p => p.status!=='voided' && p.driverId===d.id && RENT_TYPES.includes(p.type) && dateInRange(p.date, wk.monday, wk.sunday))
         .reduce((s,p)=>s+parseFloat(p.amount||0),0);
       const remaining = Math.max(0, expected - paid);
       const debtEnd = calcDebtAtDate(d, wk.sunday > today ? today : wk.sunday);
@@ -1322,8 +1193,7 @@
     const postEndPayments = lifecyclePostEndPayments();
     const duplicateClosures = lifecycleDuplicateClosures();
     const operationalMismatches = lifecycleOperationalMismatches();
-    const legacyDebtDrivers = gDrivers.filter(d => !d.isArchived && Number(d.oldDebts || 0) > 0 &&
-      (!Array.isArray(d.oldDebtDetails) || !d.oldDebtDetails.length));
+    const legacyDebtDrivers = gDrivers.filter(d => !d.isArchived && unverifiedDebt(d)>0);
 
     // المبلغ المختفي
     const deletedAmount = deletes.reduce((s,e) => {
@@ -1420,7 +1290,7 @@
           'orange')).join('') : ''}
         ${legacyDebtDrivers.length ? legacyDebtDrivers.slice(0,20).map(d => lifecycleAlertHtml(
           `دين قديم بلا مصدر · ${auditText(d.name || d.id)}`,
-          `الرصيد المسجل في الحقل القديم: ${fmtKD(d.oldDebts)}. اربطه بعقد أو مستند مصدر قبل أي تعديل. لن يتم نقله أو إعادة توزيعه تلقائياً.`,
+          `المبلغ المطلوب توثيق مصدره: ${fmtKD(unverifiedDebt(d))}. اربطه بعقد أو مستند مصدر قبل أي تعديل. لن يتم نقله أو إعادة توزيعه تلقائياً.`,
           'red')).join('') : ''}
         ${!dateChanges.length && !postEndPayments.length && !duplicateClosures.length && !operationalMismatches.length && !legacyDebtDrivers.length ? '<div class="small-muted">✅ لا توجد تنبيهات دورة عقد تحتاج قراراً حالياً.</div>' : ''}
       </div>
@@ -1572,7 +1442,7 @@
   // دفعات أسبوعية/شهرية للسائق (آخر N وحدة)
   function getPaymentBuckets(driver, units = 12) {
     const today = new Date();
-    const drvPays = gPayments.filter(p => p.driverId===driver.id);
+    const drvPays = gPayments.filter(p => p.status!=='voided' && p.driverId===driver.id);
     const buckets = [];
     if (driver.contractType === 'monthly') {
       const expected = parseFloat(driver.monthlyPayment||0);
@@ -1601,7 +1471,7 @@
   // كل المعاملات (دفعات + مصروفات + إيرادات)
   function getAllTransactions(driverId) {
     const txs = [];
-    gPayments.filter(p => p.driverId===driverId).forEach(p => {
+    gPayments.filter(p => p.status!=='voided' && p.driverId===driverId).forEach(p => {
       txs.push({ date: toDate(p.date)||toDate(p.createdAt), type: p.type||'دفعة', amount: parseFloat(p.amount||0),
                  desc: p.description||'', ref: p.refNum||'', cat: 'payment', subcat: p.type||'' });
     });
@@ -1623,8 +1493,12 @@
     gModalCharts = [];
   }
 
+  function unverifiedDebt(d){
+    const rows=detailed(d).oldDebtDetails;
+    return rows.length ? rows.filter(x=>x.sourceNeedsReview).reduce((sum,x)=>sum+x.remainingAmount,0) : Number(d.oldDebts||0);
+  }
   function ownerDebtAuditHtml(driverId, driver) {
-    const details = Array.isArray(driver.oldDebtDetails) ? driver.oldDebtDetails : [];
+    const details = detailed(driver).oldDebtDetails;
     const legacy = Number(driver.oldDebts || 0);
     const paymentParts = p => {
       if (String(p.status || '').toLowerCase() === 'voided') return [];
@@ -1635,20 +1509,23 @@
     const pays = gPayments.filter(p => p.driverId === driverId && paymentParts(p).length);
     const unallocated = pays.filter(p => paymentParts(p).some(a => !a.allocationKind && ['أجرة يومية','أجرة شهرية','دين قديم'].includes(p.type)));
     let html = `<div class="card"><h3>🧾 سجل الدين المرتبط بالعقد</h3>`;
-    if (unallocated.length) html += `<div class="alert yellow"><div class="icon">⚠️</div><div class="body"><div class="title">دفعات تحتاج مراجعة (${unallocated.length})</div><div class="desc">هذه الدفعات قديمة أو بلا تخصيص صريح، ولا يعاد توزيعها تلقائياً.</div></div></div>`;
+    if (unallocated.length) html += `<div class="alert yellow"><div class="icon">⚠️</div><div class="body"><div class="title">دفعات تحتاج مراجعة (${unallocated.length})</div><div class="desc">دفعات بلا تخصيص مسجل. تُحسب حسب تواريخها، والتجديد يثبّت تسويات العقد السابق بعد التأكيد.</div></div></div>`;
     if (!details.length && legacy) html += `<div class="audit-summary"><strong>⚠️ دين قديم بلا مصدر عقد</strong><div class="small-muted">المبلغ: ${fmtKD(legacy)} · يحتاج ربطاً بعقد أو مستند مصدر</div></div>`;
     html += details.map((o, i) => {
       const id = o.id || `legacy-debt-${driverId}-${i + 1}`;
       const settled = pays.filter(p => paymentParts(p).some(a => a.allocationKind === 'oldDebt' && a.obligationId === id));
       const original = Number(o.originalAmount ?? o.amount ?? 0);
-      const remaining = Math.max(0, original - settled.reduce((s,p)=>s + paymentParts(p).filter(a=>a.allocationKind==='oldDebt' && a.obligationId===id).reduce((x,a)=>x+Number(a.amount||0),0),0));
+      const remaining = o.remainingAmount;
       return `<details class="audit-summary" open><summary><strong>${o.contractLabel || 'دين عقد سابق'}</strong> · المتبقي ${fmtKD(remaining)}</summary>
         <div class="audit-summary-grid">
           <div>رقم العقد<b style="font-size:13px">${o.contractId || 'غير مربوط ⚠️'}</b></div>
           <div>الفترة<b style="font-size:13px">${o.contractStart ? fmtDate(o.contractStart) : '—'} – ${o.contractEnd ? fmtDate(o.contractEnd) : '—'}</b></div>
           <div>الاستحقاق<b>${fmtKD(o.expectedRent)}</b></div>
           <div>مدفوع أثناء العقد<b>${fmtKD(o.paidDuringContract)}</b></div>
+          ${o.leaveCredit?`<div>خصم الإجازة<b>${fmtKD(o.leaveCredit)}</b></div>`:''}
+          ${o.recordedPrincipal!=null?`<div>الأصل المسجّل قبل إعادة الحساب<b>${fmtKD(o.recordedPrincipal)}</b></div>`:''}
           <div>المرحّل<b>${fmtKD(original)}</b></div>
+          <div>المسدّد بعد الترحيل<b>${fmtKD(o.derivedPaidAmount+(o.postEndPaid||0)+(o.legacyPaid||0))}</b></div>
           <div>الحالة<b style="font-size:13px">${o.status || (remaining ? 'مفتوح' : 'مسدد')}</b></div>
         </div>
         <div class="small-muted" style="margin-top:8px;">تسويات لاحقة: ${settled.length} · أنشئ بواسطة: ${o.createdBy || 'غير مسجل'}${o.note ? ' · '+o.note : ''}</div>
@@ -1695,8 +1572,8 @@
     // الفصل بين اليومي والشهري
     const isMonthly = driver.contractType === 'monthly';
     const cStartG = toDate(driver.contractStartDate)||toDate(driver.createdAt);
-    const drvRentPays = gPayments.filter(p => p.driverId===driverId && RENT_TYPES.includes(p.type));
-    const drvAllPays = gPayments.filter(p => p.driverId===driverId);
+    const drvRentPays = gPayments.filter(p => p.status!=='voided' && p.driverId===driverId && RENT_TYPES.includes(p.type));
+    const drvAllPays = gPayments.filter(p => p.status!=='voided' && p.driverId===driverId);
 
     // خلايا آخر 12 (أسبوع لليومي / شهر للشهري)
     const cells = [];
@@ -1778,7 +1655,7 @@
           <div class="kpi"><div class="lbl">إجمالي الدين</div><div class="val">${fmtKD(split.total)}</div>
             <div class="sub">عتبة الخطر: ${fmtKD(thr)}</div></div>
           <div class="kpi blue"><div class="lbl">الانتظام (اتجاه الدين)</div><div class="val" style="font-size:14px;color:${dir.color};line-height:1.3;">${dir.emoji} ${dir.label}</div><div class="sub">دفعات ${reg}%</div></div>
-          <div class="kpi ${profit.netProfit>=0?'green':'red'}"><div class="lbl">الربح الصافي</div><div class="val">${fmtKD(profit.netProfit)}</div></div>
+          <div class="kpi ${profit.netProfit>=0?'green':'red'}"><div class="lbl">صافي التدفق</div><div class="val">${fmtKD(profit.netProfit)}</div></div>
           <div class="kpi ${daysSince===null?'':(daysSince>getStopDays(driver)?'red':(daysSince>2?'orange':'green'))}">
             <div class="lbl">آخر دفعة قبل</div>
             <div class="val">${daysSince===null?'—':daysSince+' يوم'}</div>
@@ -1810,7 +1687,7 @@
           <p>إيرادات أخرى من السائق: <b>${fmtKD(profit.revForDrv)}</b></p>
           <p>مصروفات على السائق: <b style="color:#f85149;">${fmtKD(profit.expForDrv)}</b></p>
           <p style="margin-top:8px;border-top:1px solid #30363d;padding-top:8px;">
-            صافي الربح: <b style="color:${profit.netProfit>=0?'#3fb950':'#f85149'};font-size:16px;">${fmtKD(profit.netProfit)}</b>
+            صافي التدفق: <b style="color:${profit.netProfit>=0?'#3fb950':'#f85149'};font-size:16px;">${fmtKD(profit.netProfit)}</b>
           </p>
         </div>
 
@@ -2060,7 +1937,7 @@
 
     // نقاط الدفعات داخل النطاق
     const startDate = new Date(Date.now() - gDebtRangeDays * 86400000);
-    const drvPays = gPayments.filter(p => p.driverId===gModalDriver.id && RENT_TYPES.includes(p.type) &&
+    const drvPays = gPayments.filter(p => p.status!=='voided' && p.driverId===gModalDriver.id && RENT_TYPES.includes(p.type) &&
                                           toDate(p.date) && toDate(p.date) >= startDate);
     // نضع كل دفعة عند أقرب نقطة في series
     const payPoints = drvPays.map(p => {
@@ -2294,7 +2171,7 @@
   function exportCSV() {
     const today = new Date();
     const active = gDrivers.filter(d => !d.isArchived);
-    const headers = ['السائق','نوع العقد','بداية العقد','الدين الجاري','الدين القديم','الإجمالي','الانتظام','الاتجاه','الربح الصافي','التصنيف'];
+    const headers = ['السائق','نوع العقد','بداية العقد','الدين الجاري','الدين القديم','الإجمالي','الانتظام','الاتجاه','صافي التدفق','التصنيف'];
     const lines = [headers.join(',')];
     active.forEach(driver => {
       const split = calcDebtSplit(driver.id, driver);
@@ -2333,14 +2210,10 @@
   const TRANSFER_TYPES = ['تحويل من حساب رامي إلى بنك وربه','تحويل من بنك وربه إلى حساب رامي'];
   const money = n => fmtKD(Number(n)||0);
   const safe = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
-  function ownerPaymentParts(p){
-    if(String(p.status||'').toLowerCase()==='voided') return [];
-    if(Array.isArray(p.allocations)&&p.allocations.length) return p.allocations.map(a=>({...a,amount:Number(a.amount??a.allocationAmount??0)}));
-    if(p.allocationKind||p.obligationId||p.contractId) return [{...p,amount:Number(p.allocationAmount??p.amount??0)}];
-    return [{...p,amount:Number(p.amount||0),legacy:true}];
-  }
+  function ownerPaymentParts(p){ return _ubCashParts(p); }
   function ownerPartClass(p,a){
     const k=String(a.allocationKind||'');
+    if(_ubCashKind(p)==='salaryIncome') return 'salaryFee';
     if(k==='currentRent'||k==='rent') return 'rent';
     if(k==='oldDebt') return 'old';
     if(k==='violation') return p.type==='سداد مخالفة'?'violationOut':'violationIn';
@@ -2380,19 +2253,13 @@
   }
   function getDetailedSplit(d){ const x=detailed(d); return {current:x.lateAmount,old:x.oldDebts,total:x.totalDebt,detail:x}; }
   calcDebtSplit = function(id,d){ return getDetailedSplit(d); };
-  function isIncomingPayment(p){ return ownerPaymentParts(p).some(a=>!['violationOut','residencyOut','advanceOut','transfer','noncash','salaryFee','companyOut'].includes(ownerPartClass(p,a))); }
+  function isIncomingPayment(p){return ['operatingRevenue','receivableSettlement','salaryIncome'].includes(_ubCashKind(p));}
   function dateOf(x){ return toDate(x.date||x.paymentDate||x.expenseDate||x.createdAt); }
   function sumRows(rows,types){ return rows.filter(x=>types.includes(x.type)).reduce((s,x)=>s+Number(x.amount||0),0); }
   function cashSummary(){
-    const p=gPayments.filter(isIncomingPayment), exp=gExpenses.filter(x=>!TRANSFER_TYPES.includes(x.type));
-    const revenue=gRevenues.filter(x=>!TRANSFER_TYPES.includes(x.type));
-    const out=gPayments.filter(x=>['سداد مخالفة','سداد رسوم إقامة','سلفة إلى السائق'].includes(x.type));
-    const rent=sumRows(p,UPGRADE_TYPES.rent), old=sumRows(p,UPGRADE_TYPES.old), vio=sumRows(p,UPGRADE_TYPES.violationIn);
-    const res=sumRows(p,UPGRADE_TYPES.residencyIn), adv=sumRows(p,UPGRADE_TYPES.advanceIn);
-    const companyV=sumRows(out,UPGRADE_TYPES.violationOut), companyR=sumRows(out,UPGRADE_TYPES.residencyOut), companyA=sumRows(out,UPGRADE_TYPES.advanceOut);
-    const external=revenue.reduce((s,x)=>s+Number(x.amount||x.revenueAmount||0),0);
-    const expenses=exp.reduce((s,x)=>s+Number(x.amount||x.expenseAmount||0),0);
-    return {rent,old,vio,res,adv,companyV,companyR,companyA,external,expenses,net:rent+old+vio+res+adv+external-companyV-companyR-companyA-expenses};
+    const p=gPayments.filter(monthToDate), cash=_ubCash(gRevenues.filter(monthToDate),gExpenses.filter(monthToDate),p);
+    const rows=ownerClassifiedPaymentRows(p), v=k=>sumRows(rows,[k]);
+    return {...cash,rent:v('rent'),old:v('old'),vio:v('violationIn'),res:v('residencyIn'),adv:v('advanceIn'),companyV:v('violationOut'),companyR:v('residencyOut'),companyA:v('advanceOut'),external:cash.direct,expenses:cash.costs};
   }
   function priorityItems(){
     const now=new Date(), out=[];
@@ -2423,7 +2290,7 @@
           ${items.length?items.slice(0,14).map(i=>`<div class="followup ${i.kind}" ${i.d?`onclick="openDriverModal('${safe(i.d.id)}')"`:''}><b>${safe(i.title)}${i.d?' · '+safe(i.d.name||i.d.id):''}</b><div class="small-muted">${safe(i.reason)}${i.d?' · فتح ملف السائق':''}</div></div>`).join(''):'<div class="empty-state">ما في عناصر تحتاج قرار حالياً</div>'}
         </div>
         <div class="card"><h3>صورة النقد</h3>
-          ${[['إيجارات محصلة',s.rent],['ديون قديمة محصلة',s.old],['مخالفات محصلة',s.vio],['إقامات محصلة',s.res],['سلف محصلة',s.adv],['إيراد خارجي',s.external],['مصروفات',-s.expenses],['صافي التدفق',s.net]].map(r=>`<div class="money-row"><span>${r[0]}</span><b>${money(r[1])}</b></div>`).join('')}
+          ${[['إيجارات محصلة',s.rent],['ديون قديمة محصلة',s.old],['مخالفات محصلة',s.vio],['إقامات محصلة',s.res],['سلف محصلة',s.adv],['إيراد خارجي',s.external],['رسوم الرواتب',s.salaryIncome],['الإيرادات',s.income],['تحصيل مستحقات',s.receivableSettlement],['إجمالي المستلم',s.received],['مصاريف مباشرة',-s.expenses],['مدفوع عن السائقين',-s.recoverableCost],['إجمالي المصروفات',-s.spent],['صافي التدفق',s.net]].map(r=>`<div class="money-row"><span>${r[0]}</span><b>${money(r[1])}</b></div>`).join('')}
         </div>
       </div>
       <div class="kpi-grid">
@@ -2432,7 +2299,7 @@
       <div class="card"><h3>رادار العقود</h3><div class="mini-grid">
        ${[['بلا عقد',noContract.length,'critical'],['تنتهي خلال 30 يوم',expiring.length,'watch'],['منتهية',ended.length,'danger'],['بيانات تحتاج تدقيق',contractInconsistencies().length,'watch']].map(x=>`<div class="kpi ${x[2]}"><div class="lbl">${x[0]}</div><div class="radar-count">${x[1]}</div></div>`).join('')}</div>
       </div>
-      <div class="decision-grid"><div class="card"><h3>توقع التحصيل · تقديري</h3><div class="money-row"><span>المتوقع لنهاية الشهر</span><b>${money(forecast)}</b></div><div class="money-row"><span>المحصّل حتى الآن</span><b>${money(s.rent+s.old+s.vio+s.res+s.adv)}</b></div><div class="small-muted">تقدير محافظ مبني على انتظام التحصيل خلال آخر 28 يوم، وليس وعداً.</div></div>
+      <div class="decision-grid"><div class="card"><h3>توقع التحصيل · تقديري</h3><div class="money-row"><span>المتوقع لنهاية الشهر</span><b>${money(forecast)}</b></div><div class="money-row"><span>المحصّل حتى الآن</span><b>${money(s.received-s.external)}</b></div><div class="small-muted">تقدير محافظ مبني على انتظام التحصيل خلال آخر 28 يوم، وليس وعداً.</div></div>
       <div class="card"><h3>صحة التتبع</h3>${gDrivers.slice(0,5).map(d=>`<div class="money-row"><span>${safe(d.name||d.id)}</span><b>${trackingLabel(d)}</b></div>`).join('')}</div></div>`;
   }
   function contractInconsistencies(){ return gDrivers.filter(d=>{const x=detailed(d);return (x.contractStart&&x.contractEnd&&x.contractEnd<x.contractStart)||(d.contractType==='monthly'&&!Number(d.monthlyPayment));}); }
@@ -2567,12 +2434,12 @@
      if(filters.accountant!=='all'&&!accountants.includes(filters.accountant))filters.accountant='all';
      const rows=monitorFilterAndSort(gEditHistory,filters,decisions);
      const lifecyclePosts=lifecyclePostEndPayments(), lifecycleDates=lifecycleContractDateEvents(), lifecycleDupes=lifecycleDuplicateClosures(), lifecycleOps=lifecycleOperationalMismatches();
-     const lifecycleLegacy=gDrivers.filter(d=>!d.isArchived&&Number(d.oldDebts||0)>0&&(!Array.isArray(d.oldDebtDetails)||!d.oldDebtDetails.length));
+     const lifecycleLegacy=gDrivers.filter(d=>!d.isArchived&&unverifiedDebt(d)>0);
       const dateItems=lifecycleDates.map((x,i)=>{const e=x.e,n=x.driver?.name||e.driverId||'سائق غير مسجل',ref=e.contractId||e.id||'مرجع غير مسجل';return lifecycleItem('تعديل تاريخ عقد · '+n,'مرجع العقد: '+ref,'yellow',monitorDetailKey('date',e.id||i),[['السائق',n],['رقم السائق',e.driverId||'غير مسجل'],['مرجع العقد',ref],['تاريخ البداية السابق',x.beforeStart],['تاريخ البداية الجديد',x.afterStart],['تاريخ النهاية السابق',x.beforeEnd],['تاريخ النهاية الجديد',x.afterEnd],['الدين السابق المسجل',x.beforeDebt==null?'غير مسجل':money(x.beforeDebt)],['الدين الجديد المسجل',x.afterDebt==null?'غير مسجل':money(x.afterDebt)],['فرق الدين المسجل',x.delta==null?'غير متاح — لا توجد قيمتان مسجلتان':money(x.delta)],['المحرر',e.editedBy||e.createdBy||'غير مسجل'],['وقت العملية',monitorWhen(e)],['المصدر',e.recordType||'غير مسجل'],['السبب',e.reason||e.note||'غير مسجل']]);});
       const postItems=lifecyclePosts.map((x,i)=>{const p=x.p;return lifecycleItem('دفعة بعد نهاية العقد · '+(x.d.name||p.driverId),'المبلغ المؤهل: '+money(x.amount)+' · '+(x.unallocated?'غير موزعة':'لها تخصيص مسجل'),x.unallocated?'red':'yellow',monitorDetailKey('post',p.id||i),[['السائق',x.d.name||p.driverId],['مرجع السائق',p.driverId||'غير مسجل'],['مرجع الدفعة',p.id||'غير مسجل'],['تاريخ الدفعة',fmtDate(x.paid)],['نهاية العقد الحالية المسجلة',fmtDate(x.end)],['المبلغ المؤهل',money(x.amount)],['حالة التخصيص',x.unallocated?'غير موزعة؛ تحتاج قراراً':'تخصيص مسجل؛ راجع العقد المستهدف'],['مرجع العقد/الالتزام',x.parts.map(a=>a.contractId||a.obligationId||'غير مسجل').join('، ')],['نوع الدفعة',p.type||'غير مسجل'],['المحرر',p.editedBy||p.createdBy||'غير مسجل'],['المصدر',p.source||'غير مسجل'],['سبب/ملاحظة الدفعة',p.reason||p.note||p.notes||'غير مسجل']]);});
       const dupeItems=lifecycleDupes.map((e,i)=>lifecycleItem('محاولة إغلاق عقد مكررة · '+(e.driverId?(gDriverMap[e.driverId]?.name||e.driverId):'سائق غير مسجل'),'العملية: '+(e.action||'غير مسجل'),'red',monitorDetailKey('dupe',e.id||i),[['السائق',e.driverId?(gDriverMap[e.driverId]?.name||e.driverId):'غير مسجل'],['مرجع السائق',e.driverId||'غير مسجل'],['مرجع العقد',e.contractId||'غير مسجل'],['مرجع العملية',e.id||'غير مسجل'],['الإجراء',e.action||'غير مسجل'],['المبلغ المسجل',e.amount==null?'غير مسجل':money(Number(e.amount))],['المحرر',e.editedBy||e.createdBy||'غير مسجل'],['وقت العملية',monitorWhen(e)],['المصدر',e.recordType||'غير مسجل'],['السبب',e.reason||e.note||'غير مسجل']]));
       const opsItems=lifecycleOps.map((d,i)=>lifecycleItem('عدم تطابق تشغيلي · '+(d.name||d.id),'انتهى العقد مع بقاء حالة التشغيل نشطة','orange',monitorDetailKey('ops',d.id||i),[['السائق',d.name||'غير مسجل'],['مرجع السائق',d.id||'غير مسجل'],['نهاية العقد',fmtDate(d.contractEndDate)],['الحالة التشغيلية',d.operationalStatus||d.status||d.contractStatus||'نشط بحسب السجل'],['الحالة المالية', 'لا يوجد تغيير مالي من هذا التنبيه'],['ملاحظة','هذا تنبيه تشغيلي فقط ولا يثبت تسوية أو ديناً']]));
-      const legacyItems=lifecycleLegacy.map((d,i)=>lifecycleItem('دين قديم بلا مصدر · '+(d.name||d.id),'الرصيد المسجل: '+money(d.oldDebts),'red',monitorDetailKey('legacy',d.id||i),[['السائق',d.name||'غير مسجل'],['مرجع السائق',d.id||'غير مسجل'],['رصيد الدين القديم المسجل',money(d.oldDebts)],['مصدر العقد/المستند','غير مسجل في بيانات الدين القديم'],['تفاصيل الدين القديمة','لا توجد تفاصيل مسجلة'],['الإجراء المقترح','ربط الدين بعقد أو مستند مصدر قبل أي تعديل']]));
+      const legacyItems=lifecycleLegacy.map((d,i)=>lifecycleItem('دين قديم بلا مصدر · '+(d.name||d.id),'الرصيد المسجل: '+money(unverifiedDebt(d)),'red',monitorDetailKey('legacy',d.id||i),[['السائق',d.name||'غير مسجل'],['مرجع السائق',d.id||'غير مسجل'],['رصيد الدين القديم المسجل',money(unverifiedDebt(d))],['مصدر العقد/المستند','غير مسجل في بيانات الدين القديم'],['تفاصيل الدين القديمة','مصدر المبلغ غير مؤكد'],['الإجراء المقترح','ربط الدين بعقد أو مستند مصدر قبل أي تعديل']]));
       const groups=[[dateItems,'تعديلات تواريخ العقود','yellow','dates'],[postItems,'دفعات بعد نهاية العقد','red','posts'],[dupeItems,'محاولات إغلاق مكررة','red','duplicates'],[opsItems,'تعارض الحالة التشغيلية','orange','operations'],[legacyItems,'ديون قديمة بلا مصدر','red','legacy']];
       const lifecycleHtml=`<div class="card"><div class="section-kicker">دورة العقد · قرار المالك</div><div class="monitor-intro"><div><h3>تنبيهات التسوية والعقود</h3><p class="small-muted">تظهر كل السجلات المتاحة. التنبيهات للمراجعة ولا تغيّر أي حساب أو تسوية.</p></div><span class="monitor-count">${groups.reduce((s,x)=>s+x[0].length,0)} تنبيه</span></div>${groups.filter(x=>x[0].length).map(x=>lifecycleGroup(x[1],x[2],'group-'+x[3],x[0].join(''),x[0].length)).join('')||'<div class="empty-monitor">لا توجد تنبيهات دورة عقد حالياً.</div>'}</div>`;
      const option=(value,label,current)=>`<option value="${value}"${current===value?' selected':''}>${label}</option>`;
@@ -2611,20 +2478,8 @@
   }
   function monthToDate(x){
     const d=dateOf(x), n=new Date(); if(!d)return false;
-    return d>=new Date(n.getFullYear(),n.getMonth(),1)&&d<=n&&!transferRow(x);
+    return d>=new Date(n.getFullYear(),n.getMonth(),1)&&d<=n&&!_ubTransfer(x);
   }
-  cashSummary=function(){
-    const notVoided=x=>String(x.status||'').toLowerCase()!=='voided';
-    const p=gPayments.filter(x=>notVoided(x)&&monthToDate(x)), exp=gExpenses.filter(x=>notVoided(x)&&monthToDate(x)), rev=gRevenues.filter(x=>notVoided(x)&&monthToDate(x));
-    const rows=ownerClassifiedPaymentRows(p);
-    const out=rows.filter(x=>['violationOut','residencyOut','advanceOut','companyOut'].includes(x.type));
-    const inRows=rows.filter(x=>!['violationOut','residencyOut','advanceOut','transfer','noncash','salaryFee','companyOut'].includes(x.type));
-    const v=(a,t)=>a.filter(x=>t.includes(x.type)).reduce((s,x)=>s+Number(x.amount||0),0), external=rev.reduce((s,x)=>s+Number(x.amount||x.revenueAmount||0),0);
-    const expenses=exp.reduce((s,x)=>s+Number(x.amount||x.expenseAmount||0),0);
-    const rent=v(inRows,['rent']),old=v(inRows,['old']),vio=v(inRows,['violationIn']),res=v(inRows,['residencyIn']),adv=v(inRows,['advanceIn']);
-    const companyV=v(out,['violationOut']),companyR=v(out,['residencyOut']),companyA=v(out,['advanceOut']);
-    return {rent,old,vio,res,adv,companyV,companyR,companyA,external,expenses,net:rent+old+vio+res+adv+external-companyV-companyR-companyA-expenses};
-  };
   trackingHealth=function(d){
     const raw=d.lastUpdate||d.updatedAt||d.lastLocationUpdate||d.locationUpdatedAt||d.tracking?.lastUpdate||d.location?.updatedAt;
     const last=toDate(raw),age=last?Math.max(0,(Date.now()-last.getTime())/60000):Infinity;
@@ -2664,8 +2519,7 @@
      gPayments.filter(p=>p.driverId===d.id&&String(p.status||'').toLowerCase()!=='voided').forEach(p=>{const dt=toDate(p.date);if(!dt||dt<start||dt>end)return;const b=map[bucketKey(dt)];if(!b)return;ownerPaymentParts(p).forEach(a=>{const v=Number(a.amount||0),c=ownerPartClass(p,a);if(c==='rent')b.rentPaid+=v;if(c==='violationIn')b.violationsCollected+=v;if(c==='violationOut')b.violationsCharged+=v;if(c==='old')b.oldPayment+=v;if(c==='residencyOut')b.residencyCharged+=v;if(c==='residencyIn')b.residencyCollected+=v;if(c==='advanceOut')b.advancesGiven+=v;if(c==='advanceIn')b.advancesCollected+=v;});});
     const arr=Object.values(map).sort((a,b)=>a.start-b.start);
     if(arr[0])arr[0].oldDebtOpening=Number(detailed(d).oldDebts||0)+arr.reduce((s,b)=>s+b.oldPayment,0);
-    const delta=b=>b.rentDue-b.rentPaid+b.violationsCharged-b.violationsCollected+b.residencyCharged-b.residencyCollected+b.advancesGiven-b.advancesCollected-b.oldPayment;
-    let endpoint=detail.totalDebt; for(let i=arr.length-1;i>=0;i--){arr[i].totalDebt=endpoint;endpoint-=delta(arr[i]);}
+    arr.forEach(b=>b.totalDebt=calcDebtAtDate(d,b.end));
     if(arr.length)arr[arr.length-1].totalDebt=detail.totalDebt;
     return arr;
   };
@@ -2743,7 +2597,7 @@
     });
   };
   </script>
-  <script src="owner-balance-provenance.js?v=202610-owner-provenance"></script>
+  <script src="owner-balance-provenance.js?v=035"></script>
   <script src="owner-driver-tabs.js?v=202610-changes-default"></script>
   </body>
   </html>

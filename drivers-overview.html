@@ -610,7 +610,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-    <script src="unified-balance.js?v=034"></script>
+    <script src="unified-balance.js?v=035"></script>
     <script src="driver-transfer-status.js?v=002-table-edit"></script>
     <script>
         const firebaseConfig = {
@@ -1805,7 +1805,7 @@
         };
 
         function oldDebtObligations(driver) {
-            const list = Array.isArray(driver.oldDebtDetails) ? driver.oldDebtDetails : [];
+            const list = calculateDriverStats(driver).oldDebtDetails || [];
             return list.map((o, i) => ({
                 id: o.id || `legacy-debt-${driver.id}-${i + 1}`,
                 contractId: o.contractId || o.sourceContractId || '',
@@ -1815,7 +1815,7 @@
                 contractEnd: o.contractEnd || o.endDate,
                 rate: Number(o.rate || o.dailyRent || o.monthlyPayment || 0),
                 expectedRent: Number(o.expectedRent || 0),
-                paidDuringContract: Number(o.paidDuringContract || 0),
+                paidDuringContract: Number(o.paidDuringContract || 0), leaveCredit:Number(o.leaveCredit||0), postEndPaid:Number(o.postEndPaid||0),
                 originalAmount: Number(o.originalAmount ?? o.amount ?? 0),
                 remainingAmount: Number(o.remainingAmount ?? o.originalAmount ?? o.amount ?? 0),
                 status: o.status || 'open',
@@ -1863,8 +1863,8 @@
             if (!obligations.length && legacyAmount) content += `<div class="debt-audit-card"><strong>⚠️ دين قديم بلا مصدر</strong><div class="debt-audit-grid"><div><span>المبلغ</span><strong>${legacyAmount.toFixed(3)} د.ك</strong></div><div><span>الحالة</span><strong>يحتاج مراجعة</strong></div></div></div>`;
             obligations.forEach(o => {
                 const settlements = oldDebtSettlements(driverId, o.id);
-                const settled = obligationSettledAmount(driverId, o.id);
-                const remaining = Math.max(0, Number(o.originalAmount || 0) - settled);
+                const settled = Math.max(0,o.originalAmount-o.remainingAmount);
+                const remaining = o.remainingAmount;
                 content += `<details class="debt-audit-card" open>
                     <summary>📄 ${o.contractLabel} — ${remaining.toFixed(3)} د.ك متبقي <span style="font-size:11px;color:#64748b;">(${o.status === 'closed' || remaining === 0 ? 'مسدد' : 'مفتوح'})</span></summary>
                     <div class="debt-audit-grid">
@@ -1873,6 +1873,8 @@
                         <div><span>الأجرة</span><strong>${o.rate.toFixed(3)} د.ك</strong></div>
                         <div><span>استحقاق العقد</span><strong>${o.expectedRent.toFixed(3)} د.ك</strong></div>
                         <div><span>مدفوع أثناء العقد</span><strong>${o.paidDuringContract.toFixed(3)} د.ك</strong></div>
+                        ${o.leaveCredit?`<div><span>خصم الإجازة</span><strong>${Number(o.leaveCredit).toFixed(3)} د.ك</strong></div>`:''}
+                        ${o.postEndPaid?`<div><span>دفعات قديمة بعد انتهاء العقد</span><strong>${Number(o.postEndPaid).toFixed(3)} د.ك</strong></div>`:''}
                         <div><span>المرحّل عند الإنهاء</span><strong>${o.originalAmount.toFixed(3)} د.ك</strong></div>
                         <div><span>المتبقي</span><strong>${remaining.toFixed(3)} د.ك</strong></div>
                         <div><span>أنشئ بواسطة</span><strong>${o.createdBy || 'غير مسجل'}</strong></div>

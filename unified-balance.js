@@ -1,3 +1,28 @@
+// Cash is counted once, from the receipt, not again from its distribution.
+function _ubTransfer(x){return ['تحويل من حساب رامي إلى بنك وربه','تحويل من بنك وربه إلى حساب رامي'].includes(x.type);}
+function _ubCashKind(p){
+    if(!p || p.status==='voided' || p.allocationKind==='noncash' || p.type==='إجازة سنوية') return 'noncash';
+    if(['سداد مخالفة','سداد رسوم إقامة','سلفة إلى السائق'].includes(p.type)) return 'recoverableCost';
+    if(['تحصيل رسوم رواتب','تحصيل رسوم إيداعات الرواتب'].includes(p.type)) return 'salaryIncome';
+    if(['تحصيل مخالفة','تحصيل رسوم إقامة','تحصيل سلفة من السائق'].includes(p.type) || ['violation','residency','advance'].includes(p.allocationKind)) return 'receivableSettlement';
+    if(['أجرة يومية','أجرة شهرية','دين قديم'].includes(p.type)) return 'operatingRevenue';
+    return p.type==='سداد رواتب'?'salaryExpense':'other';
+}
+function _ubCashParts(p){
+    if(p.status==='voided') return [];
+    const parts=_ubPaymentParts(p);
+    return parts.length ? parts.map(a=>({...a,type:p.type})) : [{...p,amount:_ubPaymentAmount(p)}];
+}
+function _ubCash(revenues,expenses,payments){
+    const total=rows=>rows.reduce((s,x)=>s+(x.status==='voided'||_ubTransfer(x)?0:_ubPaymentAmount(x)),0);
+    const direct=total(revenues), costs=total(expenses);
+    const t={operatingRevenue:0,receivableSettlement:0,salaryIncome:0,recoverableCost:0,salaryExpense:0};
+    for(const p of payments) for(const a of _ubCashParts(p)){
+        const k=_ubCashKind({...p,...a});if(Object.hasOwn(t,k)) t[k]+=a.amount;
+    }
+    const income=_ubMoney(direct+t.operatingRevenue+t.salaryIncome), received=_ubMoney(income+t.receivableSettlement),spent=_ubMoney(costs+t.recoverableCost+t.salaryExpense);
+    return {...t,direct,costs,income,received,spent,net:_ubMoney(received-spent)};
+}
 // تصنيف موحد للربح والخسارة: النقد يُرحّل من الدفعة الأم مرة واحدة،
 // أما الإيراد/المصروف فيُستخرج من أجزاء التخصيص فقط.
 function classifyDriverPaymentForPL(payment) {
@@ -35,6 +60,7 @@ function calculateUnifiedBalances(revenues, expenses, driverPayments, drivers) {
     // حساب الإيرادات العادية
     if (revenues && revenues.length > 0) {
         revenues.forEach(revenue => {
+            if(revenue.status==='voided') return;
             const amount = parseFloat(revenue.amount || 0);
             
             if (revenue.type === 'تحويل من حساب رامي إلى بنك وربه') {
@@ -52,6 +78,7 @@ function calculateUnifiedBalances(revenues, expenses, driverPayments, drivers) {
     // حساب المصروفات العادية
     if (expenses && expenses.length > 0) {
         expenses.forEach(expense => {
+            if(expense.status==='voided') return;
             const amount = parseFloat(expense.amount || 0);
             
             if (expense.type === 'تحويل من بنك وربه إلى حساب رامي') {
@@ -150,6 +177,8 @@ function calculateUnifiedBalances(revenues, expenses, driverPayments, drivers) {
         });
     }
 
+    const cash = _ubCash(revenues||[],expenses||[],driverPayments||[]);
+    totalRevenues=cash.received;totalExpenses=cash.spent;
     console.log('✅ انتهى حساب الأرصدة:', {
         bankBalance: bankBalance.toFixed(3),
         warbaBalance: warbaBalance.toFixed(3),
@@ -163,7 +192,7 @@ function calculateUnifiedBalances(revenues, expenses, driverPayments, drivers) {
         bankBalance: bankBalance,
         warbaBalance: warbaBalance,
         salaryBalance: salaryBalance,
-        totalDriverDebts: totalDriverDebts,
+        cash, totalDriverDebts: totalDriverDebts,
         totalRevenues: totalRevenues,
         totalExpenses: totalExpenses
     };
@@ -244,11 +273,11 @@ function _ubPayDate(p){ const d=p&&p.date?(p.date.toDate?p.date.toDate():new Dat
          if (remaining <= 0) return;
          const available = _ubMoney(o.derivedOpeningAmount !== undefined ? o.derivedOpeningAmount - (o.derivedPaidAmount || 0) : _ubObligationOpening(o));
          const part = Math.min(remaining, available);
-         result.push({ allocationKind:'oldDebt', kind:'oldDebt', allocationAmount:_ubMoney(part), amount:_ubMoney(part), obligationId:o.id, reason:reason || 'اقتراح النظام — الأقدم أولاً' });
+         result.push({ allocationKind:'oldDebt', kind:'oldDebt', allocationAmount:_ubMoney(part), amount:_ubMoney(part), obligationId:o.id, ...(o.contractId?{contractId:o.contractId}:{}), reason:reason || 'اقتراح النظام — الأقدم أولاً' });
          remaining = _ubMoney(remaining - part);
      });
      if (remaining > 0 && contractId) result.push({ allocationKind:'currentRent', kind:'currentRent', allocationAmount:remaining, amount:remaining, contractId, reason:reason || 'اقتراح النظام — المتبقي للعقد الحالي' });
-     if (remaining > 0 && !contractId) result.push({ allocationKind:'unallocated', kind:'unallocated', allocationAmount:remaining, amount:remaining, reason:reason || 'لا يوجد عقد نشط' });
+     if (remaining > 0 && !contractId) result.push({ allocationKind:'credit', kind:'credit', allocationAmount:remaining, amount:remaining, reason:reason || 'رصيد زائد بعد التسوية' });
      return result;
  }
 
@@ -257,7 +286,7 @@ function _ubPayDate(p){ const d=p&&p.date?(p.date.toDate?p.date.toDate():new Dat
 // #005: إضافة دعم contractHistory لحساب كل فترة بعقدها
 // #006: Fallback للسائقين القدامى بدون contractHistory
 // 🆕 #029: ترجع أيضاً periods[] و sealedPeriods[] لعرض تفصيلي (إضافة فقط — لا تؤثر على totalDebt ولا أي حقل قائم)
-function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
+function calculateDriverDebtDetailed(driverId, driver, driverPayments, asOf = new Date()) {
     let totalDebt = 0;
     const _periods = [];        // 🆕 #029
     const _sealedPeriods = [];  // 🆕 #029
@@ -265,15 +294,15 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
     const _pd = (d) => d ? (d.toDate ? d.toDate() : new Date(d)) : null;
     const _contractStartOut = _pd(driver.contractStartDate) || _pd(driver.createdAt) || new Date();
     const _contractEndOut = _pd(driver.contractEndDate);
-    const _todayOut = new Date();
-    const _contractEnded = !!(_contractEndOut && !isNaN(_contractEndOut.getTime()) && _todayOut > _contractEndOut);
+    const _todayOut = asOf;
+    const _contractEnded = !!(_contractEndOut && !isNaN(_contractEndOut.getTime()) && _todayOut >= _contractEndOut);
     const _daysAfterEnd = _contractEnded ? Math.floor((_todayOut - _contractEndOut)/86400000) : 0;
     const _contractTypeOut = driver.contractType || 'daily';
     const _dailyWageOut = _contractTypeOut === 'monthly' ? parseFloat(driver.monthlyPayment||0) : parseFloat(driver.dailyWage||driver.dailyRent||driver.dailyFee||0);
     let _lastPaymentOut = null; // 🆕 يُحسب أدناه من الدفعات الفعلية (فلوس دخلت من السائق فقط)
     
     // الحصول على مدفوعات السائق
-    const payments = driverPayments ? driverPayments.filter(payment => payment.driverId === driverId && payment.status !== 'voided') : [];
+    const payments = driverPayments ? driverPayments.filter(payment => payment.driverId === driverId && (!_ubPayDate(payment) || _ubPayDate(payment)<=asOf) && payment.status !== 'voided') : [];
 
     // 🆕 آخر سداد = آخر دفعة فلوس دخلت من السائق فقط (تقلّل دينه أو تزيد رصيده).
     // تُستثنى خصومات الشركة عنه (سداد مخالفة، سداد رسوم إقامة، سلفة إلى السائق). null = لا يوجد سداد.
@@ -284,7 +313,7 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
         if (_dpDate && !isNaN(_dpDate.getTime()) && (!_lastPaymentOut || _dpDate > _lastPaymentOut)) _lastPaymentOut = _dpDate;
     });
     
-    const today = new Date();
+    const today = asOf;
     let expectedRentTotal = 0;
     
     // #022: استخراج العقود الحقيقية فقط (تجاهل "تعديل عقد" و"تعديل" والمخفية يدوياً)
@@ -481,14 +510,18 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
     ).reduce((sum, p) => sum + _ubPaymentAmount(p), 0) : 0;
     
     // 🔧 FIX #028: الإجازة السنوية تُحتسب مثل دفعة إيجار (تخفّض التأخير وتقدّم "مسدد حتى")، وتظل محايدة على إجمالي الدين
-    const annualLeaveTotal = payments.filter(p => p.type === 'إجازة سنوية' && (!p.allocationKind || p.allocationKind === 'noncash')).reduce((sum, p) => sum + _ubPaymentAmount(p), 0);
+    const oldDebtDetails = _ubNatural(driverId,driver,payments,asOf);
+    const natural = oldDebtDetails.find(o=>o.naturalExpiry && o.contractId===currentRentId);
+    const postEnd = natural ? payments.filter(p=>_ubPostEnd(p,natural.contractEnd)).reduce((s,p)=>s+_ubPaymentAmount(p),0) : 0;
+    const annualLeaveTotal = payments.filter(p => (!sealedUntil || _payDate(p)>sealedUntil) && p.type === 'إجازة سنوية' && (!p.allocationKind || p.allocationKind === 'noncash')).reduce((sum, p) => sum + _ubPaymentAmount(p), 0);
     const _effectiveRentPaid = totalRentPaid + annualLeaveTotal;
     
     // الأجرة المتأخرة = المتوقع - (المدفوع + الإجازة السنوية)
-    const lateAmount = Math.max(0, expectedRentTotal - _effectiveRentPaid);
+    // The expired shortfall is represented by the obligation, never by both columns.
+    const lateAmount = Math.max(0, _ubMoney(expectedRentTotal - _effectiveRentPaid + postEnd - (natural?.originalAmount||0)));
     
     // حساب رصيد السائق (إذا دفع أكثر من المطلوب)
-    let driverBalance = Math.max(0, _effectiveRentPaid - expectedRentTotal);
+    let driverBalance = Math.max(0, _effectiveRentPaid - postEnd - expectedRentTotal);
     
     // 2. حساب المخالفات (positive = driver owes, negative = driver paid)
     const violationPayments = payments.filter(p => 
@@ -513,7 +546,7 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
     }, 0);
     
     // 4. حساب الديون القديمة (الديون المسجلة - المدفوعات)
-    const oldDebtDetails = Array.isArray(driver.oldDebtDetails) ? driver.oldDebtDetails : [];
+
     const hasDetailedOldDebt = oldDebtDetails.length > 0;
     const explicitOldDebtPayments = payments.filter(p => _ubPaymentParts(p).some(a => a.allocationKind === 'oldDebt' && a.obligationId));
     const legacyOldDebtPayments = payments.filter(p => !p.allocations && !p.allocationKind && p.type === 'دين قديم');
@@ -527,10 +560,13 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
         legacySettlementPool = legacyOldDebtPayments.reduce((sum, p) => sum + _ubPaymentAmount(p), 0) + _afterEndRentPaid;
         derivedOldDebtDetails.forEach(obligation => {
             const openingRemaining = _ubMoney(obligation.derivedOpeningAmount);
-            const explicitPaid = _ubMoney(obligation.derivedPaidAmount);
+            const implicit = natural && natural.id===obligation.id ? postEnd : 0;
+            obligation.postEndPaid = implicit;
+            const explicitPaid = _ubMoney(obligation.derivedPaidAmount + implicit);
             const legacyPaid = Math.min(Math.max(0, openingRemaining - explicitPaid), legacySettlementPool);
             legacySettlementPool = _ubMoney(legacySettlementPool - legacyPaid);
             const paid = _ubMoney(explicitPaid + legacyPaid);
+            obligation.legacyPaid = legacyPaid;
             legacyPaidById[obligation.id] = legacyPaid;
             detailedOldDebtTotal += openingRemaining;
             detailedOldDebtPaid += Math.min(openingRemaining, paid);
@@ -546,6 +582,9 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
     // #025: فائض سداد الدين القديم (دُفع أكثر من المستحق) يتحوّل رصيداً فعلياً للسائق بدل ضياعه
     const _oldDebtCredit = Math.max(0, -_oldDebtsRaw);
     driverBalance += _oldDebtCredit + detailedOldDebtCredit;
+    driverBalance += payments.reduce((s,p)=>s+_ubAllocatedAmount(p,['credit']),0);
+    driverBalance += oldDebtDetails.filter(o=>o!==natural).reduce((s,o)=>s+_ubMoney(o.contractCredit),0);
+    const settlementCoverage = natural ? Math.min(natural.originalAmount,postEnd+(derivedOldDebtDetails.find(o=>o.id===natural.id)?.derivedPaidAmount||0)+(legacyPaidById[natural.id]||0)) : 0;
     
     // 5. الإجازة السنوية: حُسبت أعلاه (FIX #028) ضمن "المدفوع الفعّال" فتنعكس على التأخير والدين معاً
     
@@ -569,25 +608,25 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
     if (_contractTypeOut === 'monthly') _daysLate = _dailyWageOut > 0 ? Math.floor((lateAmount / _dailyWageOut) * 30) : 0;
     else _daysLate = _dailyWageOut > 0 ? Math.ceil(lateAmount / _dailyWageOut) : 0;
     let _paidUntil = new Date(_contractStartOut);
-    const _completed = _dailyWageOut > 0 ? Math.floor(_effectiveRentPaid / _dailyWageOut) : 0;
+    const _completed = _dailyWageOut > 0 ? Math.floor((_effectiveRentPaid-postEnd+settlementCoverage) / _dailyWageOut) : 0;
     if (_contractTypeOut === 'monthly') _paidUntil = _addMonthsClamped(_paidUntil, _completed); // FIX #027
     else _paidUntil.setDate(_paidUntil.getDate() + _completed);
     let _status = 'منتظم';
     if (_daysLate > 7) _status = 'متأخر جداً'; else if (_daysLate > 3) _status = 'متأخر';
-    if (_contractEnded) _status = 'منتهي — قيد التسوية';
+    if (_contractEnded) _status = totalDebt>0 ? 'منتهي — قيد التسوية' : 'منتهي — مسدد';
     if (_noContract) _status = 'بلا عقد'; // 🆕 #031
     return {
-        totalDebt: Math.max(0, totalDebt),
+        totalDebt: Math.max(0, _ubMoney(totalDebt)),
         expectedRentTotal: expectedRentTotal,
         totalRentPaid: totalRentPaid,
         lateAmount: lateAmount,
         driverBalance: driverBalance,
         violations: violations,
         residencyFees: residencyFees,
-        oldDebts: oldDebts,
+        oldDebts: oldDebts, oldDebtsInitial,
         oldDebtDetails: derivedOldDebtDetails.map(o => {
-            const remaining = Math.max(0, _ubMoney(o.derivedOpeningAmount - o.derivedPaidAmount - (legacyPaidById[o.id] || 0)));
-            return { ...o, originalAmount: _ubMoney(o.originalAmount), remainingAmount: remaining, status: remaining === 0 ? 'closed' : (o.derivedPaidAmount > 0 ? 'partial' : (o.status || 'open')) };
+            const remaining = Math.max(0, _ubMoney(o.derivedOpeningAmount - o.derivedPaidAmount - (o.postEndPaid||0) - (legacyPaidById[o.id] || 0)));
+            return { ...o, originalAmount: _ubMoney(o.originalAmount), remainingAmount: remaining, status: remaining === 0 ? 'closed' : (remaining<o.derivedOpeningAmount ? 'partial' : 'open') };
         }),
         oldDebtPaid: oldDebtsPaid,
         netAdvance: netAdvance,
@@ -606,63 +645,72 @@ function calculateDriverDebtDetailed(driverId, driver, driverPayments) {
     };
 }
 
-// Builds the one stable obligation needed when an expired contract is first
-// touched. This is deliberately pure so callers can apply it idempotently in
-// a Firestore transaction (and legacy oldDebts remains untouched).
-function ensureExpiredContractObligations(driverId, driver, payments, asOfDate) {
-    const asOf = asOfDate ? new Date(asOfDate) : new Date();
-    const details = Array.isArray(driver && driver.oldDebtDetails) ? driver.oldDebtDetails.map(d => ({ ...d })) : [];
-    const existing = new Set(details.map(d => d.id || `${d.contractId}-closure`));
-    const history = Array.isArray(driver && driver.contractHistory) ? driver.contractHistory : [];
-    const currentId = driver && driver.currentContractId;
-    let c = currentId ? history.find(row => row && row.contractId === currentId) : null;
-    if (!c && driver && driver.contractStartDate && driver.contractEndDate) {
-        const start = driver.contractStartDate.toDate ? driver.contractStartDate.toDate() : new Date(driver.contractStartDate);
-        c = {
-            contractId: driver.currentContractId || `${driverId}-${start.toISOString().slice(0,10)}`,
-            contractType: driver.contractType || 'daily',
-            dailyRent: driver.dailyRent || driver.dailyWage,
-            monthlyPayment: driver.monthlyPayment,
-            startDate: start, endDate: driver.contractEndDate,
-            expectedRent: driver.expectedRent
-        };
+// Only an automatic settlement belonging to the still-unsealed term is live.
+// A renewed or manually sealed term keeps its recorded principal forever.
+function _ubDate(v) { return v && (v.toDate ? v.toDate() : new Date(v)); }
+function _ubCovered(payments,start,end,contractId) {
+    const active = payments.filter(p=>p.status!=='voided');
+    const paid = _ubPeriodPaid(active,start,end,contractId);
+    const leave = active.reduce((s,p)=>{
+        const date = _ubPayDate(p);
+        return p.type==='إجازة سنوية' && (!p.allocationKind || p.allocationKind==='noncash') && date && date>=start && date<=end ? s+_ubPaymentAmount(p) : s;
+    },0);
+    return {paid,leave,total:_ubMoney(paid+leave)};
+}
+function _ubNatural(driverId,driver,payments,asOf,create=false) {
+    const list=(driver.oldDebtDetails||[]).map(o=>({...o}));
+    const id=_ubCurrentContractId(driverId,driver);
+    const start=_ubDate(driver.contractStartDate), end=_ubDate(driver.contractEndDate);
+    if(!id || !start || !end || !(end>start)) return list;
+    const key=id+'-closure';
+    const prior=list.find(o=>o.contractId===id || o.id===key);
+    if(prior && (prior.id!==key || !(prior.naturalExpiry || prior.note==='دين عقد منتهي — إنشاء تلقائي عند التسوية'))) return list;
+    if(asOf<end) return prior ? list.filter(o=>o!==prior) : list;
+    if(!create && !prior) return list;
+    const monthly=driver.contractType==='monthly';
+    const rate=_ubMoney(monthly?driver.monthlyPayment:driver.dailyRent||driver.dailyWage||driver.dailyFee);
+    const expected=_ubMoney(rate*(monthly?_completedMonthsAnchored(start,end):Math.floor((end-start)/86400000)));
+    const cover=_ubCovered(payments,start,end,id);
+    const principal=_ubMoney(Math.max(0,expected-cover.total));
+    // Scalar opening pre-dates the first automatic closure; never consume it as that closure.
+    if(!prior?.naturalExpiry && _ubMoney(driver.oldDebts)>0 && list.every(o=>o===prior) && !(driver.contractHistory||[]).some(c=>c.sealed||c.carryOver!==undefined||c.transferredToOldDebts!==undefined)) {
+        const legacy=driverId+'-legacy-opening';
+        list.unshift({id:legacy,obligationId:legacy,contractId:legacy,contractType:'legacy',contractLabel:'دين قديم مستقل — يحتاج مراجعة المصدر',originalAmount:_ubMoney(driver.oldDebts),sourceNeedsReview:true,status:'open'});
     }
-    if (!c) return details;
-    const sealed = c.sealed === true || c.type === 'إنهاء عقد' || c.carryOver !== undefined ||
-        c.transferredToOldDebts !== undefined || c.hidden === true || c.note === 'تعديل عقد' || c.type === 'تعديل';
-    if (sealed) return details;
-    [c].forEach(c => {
-        const contractId = c && c.contractId;
-        const end = c && (c.endDate || c.actualEndDate);
-        const endDate = end && (end.toDate ? end.toDate() : new Date(end));
-        if (!contractId || !endDate || isNaN(endDate.getTime()) || asOf <= endDate) return;
-        const obligationId = `${contractId}-closure`;
-        if (existing.has(obligationId) || details.some(d => d.contractId === contractId)) return;
-        const start = c.startDate && (c.startDate.toDate ? c.startDate.toDate() : new Date(c.startDate));
-        let expected = parseFloat(c.expectedRent);
-        if (!Number.isFinite(expected)) {
-            const rate = c.contractType === 'monthly' ? parseFloat(c.monthlyPayment || 0) : parseFloat(c.dailyRent || c.dailyWage || 0);
-            if (c.contractType === 'monthly') expected = _completedMonthsAnchored(start, endDate) * rate;
-            else expected = Math.max(0, Math.floor((endDate - start) / 86400000)) * rate;
-        }
-        const paid = _ubPeriodPaid(payments || [], start, endDate, contractId);
-        const original = _ubMoney(Math.max(0, expected - paid));
-        details.push({
-            id: obligationId, obligationId, contractId,
-            contractLabel: c.contractLabel || `عقد ${contractId}`,
-            contractType: c.contractType || 'daily', contractStart: start || null, contractEnd: endDate,
-            rate: c.contractType === 'monthly' ? parseFloat(c.monthlyPayment || 0) : parseFloat(c.dailyRent || c.dailyWage || 0),
-            expectedRent: _ubMoney(expected), paidDuringContract: _ubMoney(paid),
-            originalAmount: original, remainingAmount: original, adjustmentAmount: 0,
-            createdAt: new Date(), status: original > 0 ? 'open' : 'closed',
-            note: 'دين عقد منتهي — إنشاء تلقائي عند التسوية', sourceNeedsReview: false
-        });
-        existing.add(obligationId);
-    });
-    return details;
+    const row=prior||{id:key,obligationId:key,contractId:id,contractLabel:`عقد ${id}`,createdAt:new Date(),adjustmentAmount:0,sourceNeedsReview:false,note:'دين عقد منتهي — إنشاء تلقائي عند التسوية'};
+    if(prior && prior.originalAmount!==principal && prior.recordedPrincipal==null) row.recordedPrincipal=prior.originalAmount;
+    Object.assign(row,{naturalExpiry:true,contractType:driver.contractType||'daily',contractStart:start,contractEnd:end,rate,expectedRent:expected,paidDuringContract:cover.paid,leaveCredit:cover.leave,contractCredit:_ubMoney(Math.max(0,cover.total-expected)),originalAmount:principal,remainingAmount:principal,status:principal?'open':'closed'});
+    if(!prior) list.push(row);
+    return list;
+}
+function ensureExpiredContractObligations(driverId,driver,payments,asOfDate){
+    const asOf=_ubDate(asOfDate)||new Date();
+    if(asOf<_ubDate(driver.contractEndDate)) return (driver.oldDebtDetails||[]).map(o=>({...o}));
+    return _ubNatural(driverId,driver,payments||[],asOf,true);
+}
+function _ubOpeningForEdit(id,driver,all){
+    const details=_ubNatural(id,driver,all.filter(p=>p.driverId===id),new Date());
+    return details.length?_ubMoney(details.reduce((s,d)=>s+_ubObligationOpening(d),0)):_ubMoney(driver.oldDebts);
+}
+function _ubPreview(id,driver,payments,cutoff){
+    const start=_ubDate(driver.contractStartDate), monthly=driver.contractType==='monthly';
+    const rate=_ubMoney(monthly?driver.monthlyPayment:driver.dailyRent||driver.dailyWage);
+    const units=monthly?_completedMonthsAnchored(start,cutoff):Math.max(0,Math.floor((cutoff-start)/86400000));
+    const term=_ubCurrentContractId(id,driver), expected=_ubMoney(units*rate);
+    const detail=calculateDriverDebtDetailed(id,driver,payments);
+    const row=detail.oldDebtDetails.find(o=>o.contractId===term);
+    const later=payments.filter(p=>p.status!=='voided' && _ubPostEnd(p,cutoff)).reduce((s,p)=>s+_ubPaymentAmount(p),0);
+    const paid=_ubMoney(_ubCovered(payments,start,cutoff,term).total+later+(row?.derivedPaidAmount||0));
+    return {expected,paid,other:_ubMoney(detail.oldDebts-(row?.remainingAmount||0)),periodLabel:`${units} ${monthly?'شهر':'يوم'} × ${rate.toFixed(3)} د.ك`};
+}
+function _ubPostEnd(p,end){return !p.allocations && !p.allocationKind && ['أجرة يومية','أجرة شهرية'].includes(p.type) && _ubPayDate(p)>end;}
+function _ubOpenForPayment(id,driver,payments,date){
+    const details=ensureExpiredContractObligations(id,driver,payments,date);
+    const result=calculateDriverDebtDetailed(id,{...driver,oldDebtDetails:details},payments);
+    return result.oldDebtDetails.filter(o=>o.remainingAmount>0 && !(o.naturalExpiry && _ubDate(date)<_ubDate(o.contractEnd)))
+        .map(o=>({...o,derivedPaidAmount:_ubMoney(o.derivedOpeningAmount-o.remainingAmount)}));
 }
 
-// دالة رفيعة للتوافق الخلفي: ترجّع الرقم فقط
 function calculateDriverDebt(driverId, driver, driverPayments) {
     return calculateDriverDebtDetailed(driverId, driver, driverPayments).totalDebt;
 }

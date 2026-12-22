@@ -1260,7 +1260,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <script src="audit-history.js?v=202609-audit3"></script>
-    <script src="unified-balance.js?v=034"></script>
+    <script src="unified-balance.js?v=035"></script>
     <script src="user-permissions.js"></script>
     <script src="expenses-permissions.js"></script>
     <script>
@@ -1616,14 +1616,7 @@
         }
 
         function normalizedAllocationParts(payment) {
-            if (payment.status === 'voided') return [];
-            if (Array.isArray(payment.allocations) && payment.allocations.length) {
-                return payment.allocations.map(a => ({ ...a, amount: Number(a.amount ?? a.allocationAmount) || 0 }));
-            }
-            if (payment.allocationKind || payment.obligationId || payment.contractId) {
-                return [{ ...payment, amount: Number(payment.allocationAmount ?? payment.amount) || 0 }];
-            }
-            return [{ ...payment, amount: Number(payment.amount) || 0 }];
+            return _ubCashParts(payment);
         }
 
         // كل مصروف يظهر بالصفحة: مصروف مباشر، أو مبلغ دفعته الشركة عن السائق (يُسترجع منه).

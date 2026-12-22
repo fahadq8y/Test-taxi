@@ -315,7 +315,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-    <script src="unified-balance.js?v=034"></script>
+    <script src="unified-balance.js?v=035"></script>
     <script>
         const firebaseConfig = {
             apiKey: "AIzaSyB8Q9CYIWXPmTdiz3vPiLlPYFxiJu0vE_g",
@@ -333,24 +333,29 @@
         // Load balances on page load
         document.addEventListener('DOMContentLoaded', function() {
             loadBalances();
+            let initial=true,refresh;
+            db.collection('editHistory').orderBy('timestamp','desc').limit(1).onSnapshot(()=>{
+                if(initial){initial=false;return;}
+                clearTimeout(refresh);refresh=setTimeout(loadBalances,700);
+            },e=>console.warn('تعذر تحديث الأرصدة تلقائياً',e));
         });
 
         async function loadBalances() {
             try {
                 // Load all data
-                const revenuesSnapshot = await db.collection('revenues').orderBy('date', 'desc').get();
+                const revenuesSnapshot = await db.collection('revenues').get();
                 const revenues = revenuesSnapshot.docs.map(doc => ({
                     id: doc.id,
                     ...doc.data()
                 })).filter(item => item.status !== 'voided');
 
-                const expensesSnapshot = await db.collection('expenses').orderBy('date', 'desc').get();
+                const expensesSnapshot = await db.collection('expenses').get();
                 const expenses = expensesSnapshot.docs.map(doc => ({
                     id: doc.id,
                     ...doc.data()
                 })).filter(item => item.status !== 'voided');
 
-                const paymentsSnapshot = await db.collection('driverPayments').orderBy('date', 'desc').get();
+                const paymentsSnapshot = await db.collection('driverPayments').get();
                 const driverPayments = paymentsSnapshot.docs.map(doc => ({
                     id: doc.id,
                     ...doc.data()
@@ -408,7 +413,7 @@
                 return {
                     ...obligation,
                     id: id || `legacy-${index}`,
-                    derivedRemainingAmount: Math.max(0, original + adjustments - allocated)
+                    derivedRemainingAmount: obligation.remainingAmount ?? Math.max(0, original + adjustments - allocated)
                 };
             });
         }

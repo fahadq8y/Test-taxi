@@ -103,7 +103,8 @@
       if(key==='oldDebts') {
         html+=`<p>المسدد للدين القديم وفق المحرك: ${amount(x.oldDebtPaid)}</p>`;
         html+=(x.oldDebtDetails||[]).length?x.oldDebtDetails.map((o,i)=>`<section class="op-record"><h3>بند الدين القديم ${i+1}</h3>
-          <p>${esc(contractPeriod(o))} · المبلغ الأصلي المحفوظ: ${amount(o.originalAmount)}</p>
+          ${o.sourceNeedsReview?'<p class="op-notice">مصدر هذا الدين غير مثبت. راجع المستند الأصلي قبل أي تعديل.</p>':''}
+          <p>${esc(contractPeriod(o))} · أصل الدين المحسوب: ${amount(o.originalAmount)}${o.recordedPrincipal!=null?` · الأصل المسجل قبل إعادة الحساب: ${amount(o.recordedPrincipal)}`:''} · الإجازة: ${amount(o.leaveCredit||0)} · أجرة مسددة بعد الانتهاء: ${amount(o.postEndPaid||0)}</p>
           <p>الافتتاح بعد التعديلات (مشتق): ${amount(o.derivedOpeningAmount)} · السداد المخصص اللاحق (مشتق): ${amount(o.derivedPaidAmount)} · المتبقي بعد جميع التسويات (مشتق): ${amount(o.remainingAmount)}</p>
           <p>قد يشمل المتبقي تسويات من مجمع دفعات قديمة أو إيجار بعد الإغلاق لا يحدد المحرك نصيبها كسجل مستقل لكل التزام.</p>
           ${sourceButton('contracts','', 'العقود والتسويات المحفوظة')}${raw('حقول الالتزام كما أعادها المحرك (المشتق ليس لقطة تاريخية)',o)}</section>`).join(''):

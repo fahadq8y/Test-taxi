@@ -1045,7 +1045,7 @@
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <script src="audit-history.js?v=202609-audit3"></script>
-    <script src="unified-balance.js?v=034"></script>
+    <script src="unified-balance.js?v=035"></script>
     <script>
         const firebaseConfig = {
             apiKey: "AIzaSyB8Q9CYIWXPmTdiz3vPiLlPYFxiJu0vE_g",
@@ -1372,27 +1372,14 @@
         const REVENUE_CLASS_LABELS = { revenue: 'إيراد', collection: 'تحصيل مستحقات', transfer: 'تحويل بين الحسابات' };
 
         function normalizedAllocationParts(payment) {
-            if (payment.status === 'voided') return [];
-            if (Array.isArray(payment.allocations) && payment.allocations.length) {
-                return payment.allocations.map(a => ({ ...a, amount: Number(a.amount ?? a.allocationAmount) || 0 }));
-            }
-            if (payment.allocationKind || payment.obligationId || payment.contractId) {
-                return [{ ...payment, amount: Number(payment.allocationAmount ?? payment.amount) || 0 }];
-            }
-            return [{ ...payment, amount: Number(payment.amount) || 0 }];
+            return _ubCashParts(payment);
         }
 
         // يرجع "revenue" أو "collection" أو null (فلوس ما دخلت: سداد عن السائق، سلفة له، إجازة سنوية)
         function revenueMoneyClass(part, parent) {
-            const type = part.type || parent.type;
-            const kind = part.allocationKind || parent.allocationKind;
-            if (kind === 'noncash') return null;
-            if (DRIVER_COLLECTION_TYPES.includes(type)) return 'collection';
-            if (DRIVER_REVENUE_TYPES.includes(type)) {
-                // أجرة مخصّصة لمخالفة/إقامة/سلفة = تحصيل مستحقات؛ الأجرة الحالية أو المتأخرة (دين عقد سابق) = إيراد
-                return ['violation', 'residency', 'advance'].includes(kind) ? 'collection' : 'revenue';
-            }
-            return null;
+            const kind=_ubCashKind({...parent,...part});
+            if(kind==='receivableSettlement') return 'collection';
+            return ['operatingRevenue','salaryIncome'].includes(kind)?'revenue':null;
         }
 
         function buildRevenueItems() {
@@ -1698,6 +1685,8 @@
             const tbody = document.getElementById('revenueTableBody');
             
             if (filteredRevenues.length === 0) {
+                document.getElementById('mobileCardsContainer').innerHTML='';
+                totalPages=1;updatePaginationControls();
                 tbody.innerHTML = '<tr><td colspan="7" class="no-data">لا توجد إيرادات مسجلة</td></tr>';
                 updatePaginationInfo(0, 0, 0);
                 return;

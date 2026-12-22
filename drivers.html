@@ -256,8 +256,8 @@
                             <div id="balanceNote" style="font-size: 11px; color: #64748b; margin-top: 2px;"></div>
                         </div>
                         <div style="flex: 1;">
-                            <label style="font-size: 12px; color: #64748b; display: block; margin-bottom: 4px;">تعديل يدوي (اختياري)</label>
-                            <input type="number" id="manualCarryOver" step="0.001" placeholder="0.000" style="width: 100%; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px;" oninput="updateCarryOverPreview()">
+                            <label style="font-size: 12px; color: #64748b; display: block; margin-bottom: 4px;">للتصحيح استخدم «تعديل ديون قديمة» بعد التجديد</label>
+                            <input type="number" id="manualCarryOver" hidden disabled step="0.001" placeholder="0.000" style="width: 100%; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px;" oninput="updateCarryOverPreview()">
                         </div>
                     </div>
                     <div id="finalCarryOver" style="margin-top: 8px; font-size: 13px; font-weight: 600; color: #dc2626;"></div>
@@ -417,7 +417,7 @@
     </div>
 
     <!-- محرك حساب الديون الموحد -->
-    <script src="unified-balance.js?v=034"></script>
+    <script src="unified-balance.js?v=035"></script>
     <script src="driver-transfer-status.js?v=001"></script>
 
     <!-- Firebase SDK -->
@@ -1027,10 +1027,10 @@
                                         }</span>
                                     </div>
                                 ` : ''}
-                                ${driver.oldDebts && driver.oldDebts > 0 ? `
+                                ${calculateDriverDebtDetailed(driver.id,driver,allPayments).oldDebts > 0 ? `
                                     <div class="info-row">
                                         <span class="info-label">ديون قديمة:</span>
-                                        <span class="info-value">${driver.oldDebts} د.ك</span>
+                                        <span class="info-value">${calculateDriverDebtDetailed(driver.id,driver,allPayments).oldDebts.toFixed(3)} د.ك</span>
                                     </div>
                                 ` : ''}
                             </div>
@@ -1567,9 +1567,13 @@
                             to: fmtD(driverData.contractStartDate) || 'غير محدد'
                         });
                     }
+                     const hasSettlement = (__existingDrv?.oldDebtDetails||[]).some(o=>o.contractId===_ubCurrentContractId(editingDriverId,__existingDrv));
+                     if(hasSettlement && contractChanges.length && (startChanged || !newEnd || _ubDate(newEnd)>new Date())) {
+                         alert('هذا العقد له تسوية مرتبطة. لا تغيّر بدايته أو تعيد فتحه قبل مراجعة التسوية.'); return;
+                     }
                      const currentHistoryRow = __existingDrv && Array.isArray(__existingDrv.contractHistory)
-                         ? (__existingDrv.contractHistory.find(c => c && c.contractId === __existingDrv.currentContractId) ||
-                            __existingDrv.contractHistory.slice().reverse().find(c => c && c.type !== 'تعديل' && c.note !== 'تعديل عقد')) : null;
+                         ? __existingDrv.contractHistory.slice().reverse().find(c => c && c.type !== 'تعديل' && c.note !== 'تعديل عقد' &&
+                            ((__existingDrv.currentContractId && c.contractId===__existingDrv.currentContractId) || (c.startDate && +_ubDate(c.startDate)===+_ubDate(__existingDrv.contractStartDate)))) : null;
                      if (currentHistoryRow && (currentHistoryRow.sealed === true || currentHistoryRow.type === 'إنهاء عقد' || currentHistoryRow.carryOver !== undefined) && contractChanges.length) {
                          alert('هذا العقد مختوم محاسبياً؛ لا يمكن تعديل تاريخه أو أجرته. استخدم تصحيحاً موثقاً بعد مراجعة التخصيصات.');
                          return;
@@ -1590,10 +1594,7 @@
                                 
                                 // نسخة افتراضية بعد التعديل: حدّث آخر سجل عقد فعلي
                                 const futureHistory = (__existingDrv.contractHistory || []).map(c => ({ ...c }));
-                                let lastIdx = -1;
-                                for (let i = futureHistory.length - 1; i >= 0; i--) {
-                                    if (futureHistory[i].note !== 'تعديل عقد' && futureHistory[i].type !== 'تعديل') { lastIdx = i; break; }
-                                }
+                                const lastIdx = currentHistoryRow ? __existingDrv.contractHistory.indexOf(currentHistoryRow) : -1;
                                 if (lastIdx >= 0) {
                                     futureHistory[lastIdx] = {
                                         ...futureHistory[lastIdx],
@@ -1635,10 +1636,12 @@
                         const diff = debtAfter - debtBefore;
                         const diffSign = diff > 0 ? '+' : (diff < 0 ? '' : '');
                         const diffMark = diff > 0 ? '🔴' : (diff < 0 ? '🟢' : '⚪');
+                        if(!calcOk) { alert('تعذّرت معاينة أثر التعديل، لم يتم الحفظ'); return; }
                         let msg = '📝 ملخص تعديل العقد\n';
                         msg += '━━━━━━━━━━━━━━━━━━━━━━\n\n';
                         msg += '👤 السائق: ' + (__existingDrv.name || '') + ' (' + (__existingDrv.employeeNumber || '') + ')\n';
                         msg += '📋 نوع العقد: ' + (oldType === 'monthly' ? 'شهري 📅' : 'يومي ☀️') + ' (لم يتغيّر)\n\n';
+                        if(hasSettlement) msg += 'تنبيه: ستُعاد حسبة التسوية حسب تاريخ العقد والإجازات مع حفظ الدفعات السابقة.\n';
                         msg += '🔄 التغييرات:\n';
                         contractChanges.forEach(c => {
                             msg += '  • ' + c.label + ':\n      ' + c.from + '  ←  ' + c.to + '\n';
@@ -1671,10 +1674,7 @@
                     //    • ضِف صف "✏️ تعديل" واحد للعرض في سجل العقود (unified-balance يتجاهله تلقائياً)
                     const existingHistory = (__existingDrv?.contractHistory) ? __existingDrv.contractHistory.map(c => ({ ...c })) : [];
                     if (contractChanges.length > 0) { // 🔧 #031: حتى لو السجل فاضي (سائق بلا عقد)
-                        let lastIdx = -1;
-                        for (let i = existingHistory.length - 1; i >= 0; i--) {
-                            if (existingHistory[i].note !== 'تعديل عقد' && existingHistory[i].type !== 'تعديل') { lastIdx = i; break; }
-                        }
+                        const lastIdx = currentHistoryRow ? __existingDrv.contractHistory.indexOf(currentHistoryRow) : -1;
                         if (lastIdx >= 0) {
                             existingHistory[lastIdx] = {
                                 ...existingHistory[lastIdx],
@@ -1790,7 +1790,7 @@
                            const balanceDependencies = [
                                'contractType', 'dailyRent', 'monthlyPayment', 'contractStartDate',
                                'contractEndDate', 'contractDurationMonths', 'contractDurationDays',
-                               'contractHistory', 'currentContractId', 'oldDebts', 'oldDebtDetails'
+                               'contractHistory', 'currentContractId', 'oldDebts', 'oldDebtDetails','debtAllocationRevision'
                            ];
                            await runTransaction(db, async tx => {
                                const liveSnap = await tx.get(driverRef);
@@ -1968,28 +1968,8 @@
             const effectiveToday = contractEnded ? contractEnd : today;
             console.log('[FIX#011] contractEnded:', contractEnded, 'effectiveToday:', effectiveToday);
             
-            if (driver.contractType === 'daily') {
-                // عقد يومي: capping عند نهاية العقد لتفادي دين وهمي
-                const dailyWage = parseFloat(driver.dailyRent || driver.dailyWage || 0);
-                const daysSinceStart = Math.floor((effectiveToday - contractStart) / (1000 * 60 * 60 * 24));
-                expectedRent = daysSinceStart * dailyWage;
-                const rentPayments = payments.filter(p => p.type === 'أجرة يومية');
-                paidRent = rentPayments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
-            } else {
-                // عقد شهري: capping عند نهاية العقد
-                const monthlyPayment = parseFloat(driver.monthlyPayment || 0);
-                const diffDays = (effectiveToday - contractStart) / (1000 * 60 * 60 * 24);
-                const fullMonths = Math.floor(diffDays / 30.44);
-                expectedRent = fullMonths * monthlyPayment;
-                // الدفعات الشهرية فقط بعد تاريخ بداية العقد الشهري
-                const rentPayments = payments.filter(p => {
-                    if (p.type !== 'أجرة شهرية' && p.type !== 'أجرة يومية') return false;
-                    const pDate = p.date ? (p.date.toDate ? p.date.toDate() : new Date(p.date)) : null;
-                    return pDate && pDate >= contractStart;
-                });
-                paidRent = rentPayments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
-            }
-
+            const preview=_ubPreview(driverId,driver,payments,effectiveToday);
+            expectedRent=preview.expected; paidRent=preview.paid;
             calculatedCarryOver = expectedRent - paidRent;
 
             const balanceEl = document.getElementById('calculatedBalance');
@@ -2090,32 +2070,15 @@
                     `<span style="color:#dc2626;">⚠️ تاريخ بداية العقد الجديد قبل أو يساوي بداية العقد الحالي — لا توجد فترة لاحتسابها.</span>`;
                 return;
             }
-            let expectedRent = 0;
-            let paidRent = 0;
-            if (driver.contractType === 'daily') {
-                const dailyWage = parseFloat(driver.dailyRent || driver.dailyWage || 0);
-                const days = Math.floor((cutoff - drvStart) / 86400000);
-                expectedRent = days * dailyWage;
-                paidRent = payments.filter(p => p.type === 'أجرة يومية').reduce((s, p) => s + parseFloat(p.amount || 0), 0);
-                var periodLabel = `${days} يوم × ${dailyWage.toFixed(3)} د.ك`;
-            } else {
-                const monthlyPayment = parseFloat(driver.monthlyPayment || 0);
-                const months = Math.floor(((cutoff - drvStart) / 86400000) / 30.44);
-                expectedRent = months * monthlyPayment;
-                paidRent = payments.filter(p => {
-                    if (p.type !== 'أجرة شهرية' && p.type !== 'أجرة يومية') return false;
-                    const pDate = p.date ? (p.date.toDate ? p.date.toDate() : new Date(p.date)) : null;
-                    return pDate && pDate >= drvStart;
-                }).reduce((s, p) => s + parseFloat(p.amount || 0), 0);
-                var periodLabel = `${months} شهر × ${monthlyPayment.toFixed(3)} د.ك`;
-            }
-            const newCarry = expectedRent - paidRent;
-            const currentOld = parseFloat(driver.oldDebts || 0);
-            const newOldAfter = currentOld + newCarry; // يقبل سالب (رصيد زائد)
+            const preview=_ubPreview(newContractDriverId,driver,payments,cutoff);
+            const {expected:expectedRent,paid:paidRent,periodLabel}=preview;
+            const newCarry = _ubMoney(expectedRent-paidRent);
+            const currentOld = preview.other;
+            const newOldAfter = _ubMoney(currentOld + newCarry);
             let resultHtml =
                 `• الفترة المحسوبة: <strong>${drvStart.toLocaleDateString('en-GB')} → ${cutoff.toLocaleDateString('en-GB')}</strong><br>` +
                 `• المتوقع: ${periodLabel} = <strong>${expectedRent.toFixed(3)} د.ك</strong><br>` +
-                `• المدفوع فعلياً: <strong>${paidRent.toFixed(3)} د.ك</strong><br>`;
+                `• المدفوع والتسويات والإجازات: <strong>${paidRent.toFixed(3)} د.ك</strong><br>`;
             const explicitlyAllocated = payments.filter(p => p.allocationKind && p.allocationKind !== 'currentRent');
             if (explicitlyAllocated.length) {
                 const protectedTotal = explicitlyAllocated.reduce((s, p) => s + parseFloat(p.allocationAmount !== undefined ? p.allocationAmount : p.amount || 0), 0);
@@ -2167,7 +2130,6 @@
             const newType = document.getElementById('newContractType').value;
             const newRate = parseFloat(document.getElementById('newContractRate').value);
             const note = document.getElementById('newContractNote').value;
-            const manualVal = document.getElementById('manualCarryOver').value;
 
             if (!newStart || !newEnd || !newType || isNaN(newRate)) {
                 alert('يرجى ملء جميع الحقول المطلوبة');
@@ -2200,17 +2162,17 @@
              const priorDetails = priorDriver && typeof ensureExpiredContractObligations === 'function'
                  ? ensureExpiredContractObligations(newContractDriverId, priorDriver, _newContractPayments || [], newStart) : [];
              const priorStartForId = priorDriver && priorDriver.contractStartDate ? (priorDriver.contractStartDate.toDate ? priorDriver.contractStartDate.toDate() : new Date(priorDriver.contractStartDate)) : null;
-             const priorContractId = priorDriver && priorDriver.currentContractId || (priorStartForId ? `${newContractDriverId}-${priorStartForId.toISOString().slice(0,10)}` : null);
+             const priorContractId = _ubCurrentContractId(newContractDriverId,priorDriver) || priorDriver?.currentContractId || (priorStartForId ? `${newContractDriverId}-${priorStartForId.toISOString().slice(0,10)}` : null);
              const targetObligationId = priorContractId ? `${priorContractId}-closure` : null;
              const priorDetailsScoped = priorDetails.filter(d => d && d.contractId === priorContractId);
              const priorExpected = priorDetailsScoped.reduce((s,d) => s + parseFloat(d.expectedRent || 0), 0);
              const priorOriginalDebt = priorDetailsScoped.reduce((s,d) => s + parseFloat(d.originalAmount || 0), 0);
-             const priorPaid = Math.max(0, priorExpected - priorOriginalDebt);
+             const priorPaid = priorDetailsScoped.reduce((s,d)=>s+Number(d.paidDuringContract||0)+Number(d.leaveCredit||0),0);
              const priorEnd = priorDriver && priorDriver.contractEndDate ? (priorDriver.contractEndDate.toDate ? priorDriver.contractEndDate.toDate() : new Date(priorDriver.contractEndDate)) : null;
              const priorDerived = typeof deriveOldDebtObligations === 'function' ? deriveOldDebtObligations(priorDetailsScoped, _newContractPayments || []) : priorDetailsScoped;
              const priorForAllocation = priorDerived.filter(d => d.contractId === priorContractId && d.id === targetObligationId && d.originalAmount > 0);
              const priorRemaining = new Map(priorForAllocation.map(d => [d.id, Math.max(0, parseFloat(d.derivedOpeningAmount !== undefined ? d.derivedOpeningAmount : d.originalAmount || 0) - parseFloat(d.derivedPaidAmount || 0))]));
-             const eligiblePostEndTypes = new Set(['أجرة يومية','أجرة شهرية','دين قديم']);
+             const eligiblePostEndTypes = new Set(['أجرة يومية','أجرة شهرية']);
              const legacyPostEndPlans = (_newContractPayments || []).filter(p => {
                  const pd = p.date ? (p.date.toDate ? p.date.toDate() : new Date(p.date)) : null;
                  return p.status !== 'voided' && eligiblePostEndTypes.has(p.type) && !p.allocations && !p.allocationKind && priorEnd && pd && pd > priorEnd;
@@ -2226,10 +2188,10 @@
                          left = Math.round((left - take) * 1000) / 1000;
                      }
                  });
-                 if (left > 0) allocations.push({ allocationKind:'unallocated', kind:'unallocated', allocationAmount:left, amount:left, reason:'رصيد زائد بعد تسوية العقد السابق' });
-                 return { id:p.id, amount:parseFloat(p.amount || 0), allocations };
+                 if (left > 0) allocations.push({ allocationKind:'credit', kind:'credit', allocationAmount:left, amount:left, reason:'رصيد زائد بعد تسوية العقد السابق' });
+                 return { id:p.id, type:p.type, date:+_ubDate(p.date), amount:parseFloat(p.amount || 0), allocations };
              });
-             const postEndSettlements = legacyPostEndPlans.reduce((s,p) => s + p.allocations.filter(a => a.allocationKind === 'oldDebt').reduce((x,a) => x + a.amount, 0), 0);
+             const postEndSettlements = priorDerived.reduce((sum,o)=>sum+o.derivedPaidAmount,0) + legacyPostEndPlans.reduce((s,p) => s + p.allocations.filter(a => a.allocationKind === 'oldDebt').reduce((x,a) => x + a.amount, 0), 0);
              finalCarryOver = Math.round(Math.max(0, priorOriginalDebt - postEndSettlements) * 1000) / 1000;
              carryOverLabel = finalCarryOver > 0 ? 'دين' : 'رصيد زائد';
              const confirmMsg = `سيتم إنشاء عقد جديد للسائق:\n\n` +
@@ -2286,7 +2248,7 @@
                  const oldDebtDetails = typeof ensureExpiredContractObligations === 'function'
                      ? ensureExpiredContractObligations(newContractDriverId, driver, _newContractPayments || [], newStart)
                      : (Array.isArray(driver.oldDebtDetails) ? [...driver.oldDebtDetails] : []);
-                const hasLegacyOpening = preEnsureDetails.some(d => d && (d.contractType === 'legacy' || d.id === `${newContractDriverId}-legacy-opening`));
+                const hasLegacyOpening = oldDebtDetails.some(d => d && (d.contractType === 'legacy' || d.id === `${newContractDriverId}-legacy-opening`));
                 const representedOpening = preEnsureDetails.reduce((s,d) => s + parseFloat(d.originalAmount || 0) + parseFloat(d.adjustmentAmount || 0), 0);
                 const scalarResidual = Math.max(0, Math.round((currentOldDebts - representedOpening) * 1000) / 1000);
                 if (!hasLegacyOpening && scalarResidual > 0) {
@@ -2356,7 +2318,7 @@
                     updateData.monthlyPayment = newRate;
                 }
 
-                 assertAtomicWriteLimit(legacyPostEndPlans.length + 2, 'إنشاء عقد جديد');
+                 assertAtomicWriteLimit(legacyPostEndPlans.length * 2 + 2, 'إنشاء عقد جديد');
                  await runTransaction(db, async tx => {
                      const driverRef = doc(db, 'drivers', newContractDriverId);
                      const snap = await tx.get(driverRef);
@@ -2372,9 +2334,10 @@
                       if (!priorContractId || (priorLive && priorLive.contractId !== priorContractId)) throw new Error('تغيّر العقد السابق المستهدف؛ أعد المعاينة');
                       const liveDetails = Array.isArray(live.oldDebtDetails) ? live.oldDebtDetails.map(d => ({...d})) : [];
                       const liveCandidate = ensureExpiredContractObligations(newContractDriverId, live, allLivePayments, newStart);
-                      const detailById = new Map(liveDetails.map(d => [d.id, d]));
+                      if (+_ubDate(live.contractEndDate)!==+_ubDate(driver.contractEndDate) || +_ubDate(live.contractStartDate)!==+_ubDate(driver.contractStartDate) || live.contractType!==driver.contractType || live.monthlyPayment!==driver.monthlyPayment || live.dailyRent!==driver.dailyRent) throw new Error('تغير العقد، أعد المعاينة');
+                      const detailById = new Map(liveCandidate.map(d => [d.id, d]));
                       liveCandidate.forEach(d => { if (!detailById.has(d.id)) detailById.set(d.id, d); });
-                      const liveHasLegacy = liveDetails.some(d => d && (d.contractType === 'legacy' || d.id === `${newContractDriverId}-legacy-opening`));
+                      const liveHasLegacy = liveCandidate.some(d => d && (d.contractType === 'legacy' || d.id === `${newContractDriverId}-legacy-opening`));
                       const liveRepresented = liveDetails.reduce((s,d) => s + parseFloat(d.originalAmount || 0) + parseFloat(d.adjustmentAmount || 0), 0);
                       const liveScalarResidual = Math.max(0, Math.round((parseFloat(live.oldDebts || 0) - liveRepresented) * 1000) / 1000);
                       if (!liveHasLegacy && liveScalarResidual > 0) {
@@ -2391,17 +2354,18 @@
                       }
                       const reservation = {};
                       allLivePayments.forEach(p => _ubPaymentParts(p).filter(a => a.allocationKind === 'oldDebt' && a.obligationId).forEach(a => {
-                          reservation[a.obligationId] = _dpAmount((reservation[a.obligationId] || 0) + a.amount);
+                          reservation[a.obligationId] = _ubMoney((reservation[a.obligationId] || 0) + a.amount);
                       }));
                       const reservationExists = liveDetails.some(d => d && d.allocationReservedAmount !== undefined);
                       if (reservationExists) {
-                          liveDetails.forEach(d => { if (d && d.allocationReservedAmount !== undefined) reservation[d.id] = _dpAmount(d.allocationReservedAmount || 0); });
+                          liveDetails.forEach(d => { if (d && d.allocationReservedAmount !== undefined) reservation[d.id] = _ubMoney(d.allocationReservedAmount || 0); });
                       }
                       const liveTarget = liveCandidate.find(d => d && d.contractId === priorContractId && d.id === targetObligationId);
-                      if (!liveTarget) throw new Error('لم يعد بند العقد السابق المستهدف متاحاً؛ أعد المعاينة');
-                      const liveOpen = [liveTarget].map(d => ({ ...d, derivedOpeningAmount: _ubObligationOpening(d), derivedPaidAmount: reservation[d.id] || 0 }))
-                          .filter(d => _dpAmount(d.derivedOpeningAmount - d.derivedPaidAmount) > 0)
-                          .sort((a,b) => _dpObligationSortValue(a) - _dpObligationSortValue(b));
+                      const alreadySealed=liveHistory.some(h=>(h.sealed || h.carryOver!==undefined || h.type==='إنهاء عقد') && (h.contractId===priorContractId || +_ubDate(h.startDate)===+_ubDate(live.contractStartDate)));
+                      if (!liveTarget && !alreadySealed) throw new Error('لم يعد بند العقد السابق المستهدف متاحاً؛ أعد المعاينة');
+                      const liveOpen = [liveTarget].filter(Boolean).map(d => ({ ...d, derivedOpeningAmount: _ubObligationOpening(d), derivedPaidAmount: reservation[d.id] || 0 }))
+                          .filter(d => _ubMoney(d.derivedOpeningAmount - d.derivedPaidAmount) > 0)
+                          ;
                       const livePaymentById = {};
                       for (const plan of legacyPostEndPlans) {
                           const paymentSnap = await tx.get(doc(db, 'driverPayments', plan.id));
@@ -2411,15 +2375,15 @@
                      for (const plan of legacyPostEndPlans) {
                          const paymentRef = doc(db, 'driverPayments', plan.id);
                           const livePayment = livePaymentById[plan.id];
-                          if (livePayment.status === 'voided') throw new Error('تغيّرت دفعة أثناء فتح العقد؛ أعد المحاولة');
+                          if (livePayment.driverId !== newContractDriverId || livePayment.type !== plan.type || +_ubDate(livePayment.date)!==plan.date || Number(livePayment.amount)!==plan.amount || livePayment.status === 'voided') throw new Error('تغيّرت دفعة أثناء فتح العقد؛ أعد المحاولة');
                          if (livePayment.allocations || livePayment.allocationKind) throw new Error('تم تخصيص دفعة أثناء فتح العقد؛ أعد المعاينة');
                           const initialAllocations = buildPaymentAllocationPlan(plan.amount, liveOpen, null);
-                          const rebuilt = initialAllocations.length ? initialAllocations : [{ allocationKind:'unallocated', kind:'unallocated', amount:plan.amount, allocationAmount:plan.amount, reason:'رصيد زائد بعد تسوية العقد السابق' }];
-                          if (_dpAmount(rebuilt.reduce((s,a) => s + a.amount, 0)) !== _dpAmount(plan.amount)) throw new Error('تعذر إعادة بناء تخصيص دفعة العقد السابق');
+                          const rebuilt = initialAllocations.length ? initialAllocations : [{ allocationKind:'credit', kind:'credit', amount:plan.amount, allocationAmount:plan.amount, reason:'رصيد زائد بعد تسوية العقد السابق' }];
+                          if (_ubMoney(rebuilt.reduce((s,a) => s + a.amount, 0)) !== _ubMoney(plan.amount)) throw new Error('تعذر إعادة بناء تخصيص دفعة العقد السابق');
                           rebuilt.forEach(a => {
                               if (a.allocationKind === 'oldDebt' && a.obligationId) {
                                   const row = liveOpen.find(o => o.id === a.obligationId);
-                                  if (row) row.derivedPaidAmount = _dpAmount((row.derivedPaidAmount || 0) + a.amount);
+                                  if (row) row.derivedPaidAmount = _ubMoney((row.derivedPaidAmount || 0) + a.amount);
                               }
                           });
                           const rebuiltAllocations = rebuilt.map(a => ({ ...a, allocationAmount: Math.round(a.amount*1000)/1000 }));
@@ -2431,16 +2395,27 @@
                               update.contractId = rebuiltAllocations[0].contractId || null;
                          }
                          tx.update(paymentRef, update);
+                         tx.set(doc(collection(db,'editHistory')),editHistoryData({
+                             recordType:'driverPayment',recordId:plan.id,action:'edit',driverId:newContractDriverId,
+                             driverName:driver.name || '',relatedContractIds:[priorContractId,contractId],
+                             correlationId:'contract-renewal:'+newContractDriverId+':'+contractId,
+                             description:'تخصيص دفعة '+plan.amount.toFixed(3)+' د.ك للعقد السابق أو رصيد السائق',
+                             editReason:'تسوية العقد السابق عند التجديد',
+                             changes:[{field:'allocations',fieldLabel:'توزيع الدفعة',oldValue:null,newValue:rebuiltAllocations}],
+                             fullSnapshotBefore:livePayment,fullSnapshotAfter:{...livePayment,...update}
+                         }));
                           rebuiltAllocations.filter(a => a.allocationKind === 'oldDebt' && a.obligationId).forEach(a => {
-                              reservation[a.obligationId] = _dpAmount((reservation[a.obligationId] || 0) + a.amount);
+                              reservation[a.obligationId] = _ubMoney((reservation[a.obligationId] || 0) + a.amount);
                           });
                      }
                       const reservedDetails = [...detailById.values()].map(d => ({ ...d, allocationReservedAmount: reservation[d.id] || 0 }));
                       let historyForWrite = liveHistory.filter(h => !h || h.contractId !== contractId);
-                      if (priorLive && priorLive.contractId) {
-                          historyForWrite = historyForWrite.map(h => h && h.contractId === priorLive.contractId
-                              ? { ...h, sealed:true, type:h.type || 'عقد سابق', carryOver:finalCarryOver, transferredToOldDebts:finalCarryOver }
-                              : h);
+                      if(!alreadySealed){
+                          const closing = {contractId:priorContractId,sealed:true,type:'عقد سابق',contractType:live.contractType,
+                              startDate:live.contractStartDate,endDate:live.contractEndDate,expectedRent:priorExpected,paidRent:priorPaid,
+                              dailyRent:live.dailyRent||0,monthlyPayment:live.monthlyPayment||0,carryOver:finalCarryOver,transferredToOldDebts:finalCarryOver};
+                          const idx=historyForWrite.findIndex(h=>h && h.note!=='تعديل عقد' && h.type!=='تعديل' && (h.contractId===priorContractId || +_ubDate(h.startDate)===+_ubDate(live.contractStartDate)));
+                          if(idx<0) historyForWrite.push(closing); else historyForWrite[idx]={...historyForWrite[idx],...closing};
                       }
                       historyForWrite.push(existingHistory.find(h => h && h.contractId === contractId) || { contractId, type:'عقد جديد', contractType:newType, startDate:new Date(newStart), endDate:new Date(newEnd), dailyRent:newType === 'daily' ? newRate : 0, monthlyPayment:newType === 'monthly' ? newRate : 0, note:'العقد الحالي' });
                       tx.update(driverRef, { ...updateData, oldDebts:Math.round(parseFloat(live.oldDebts || 0) * 1000) / 1000, oldDebtDetails:reservedDetails, contractHistory:historyForWrite,
@@ -2658,7 +2633,7 @@
             editOldDebtsDriverId = driverId;
 
             document.getElementById('editOldDebtsDriverName').textContent = `${driver.name} (${driver.employeeNumber})`;
-            const currentDebts = parseFloat(driver.oldDebts || 0);
+            const currentDebts = _ubOpeningForEdit(driverId,driver,allPayments);
             document.getElementById('currentOldDebtsDisplay').textContent = `${currentDebts.toFixed(3)} د.ك`;
             document.getElementById('newOldDebtsValue').value = currentDebts.toFixed(3);
             document.getElementById('oldDebtsEditNote').value = '';
@@ -2732,12 +2707,8 @@
               
                let expectedRent = 0, paidRent = 0;
                const currentContractId = driver.currentContractId || `${endContractDriverId}-${contractStart.toISOString().split('T')[0]}`;
-               const rentPaidForClosure = payments.filter(p => p.status !== 'voided').reduce((sum, p) => {
-                   const pd = p.date ? (p.date.toDate ? p.date.toDate() : new Date(p.date)) : null;
-                   if (!pd || pd < contractStart || pd > actualEndDate) return sum;
-                   const parts = typeof _ubPaymentParts === 'function' ? _ubPaymentParts(p) : [];
-                   return sum + parts.filter(a => a.allocationKind === 'legacyRent' || (a.allocationKind === 'currentRent' && a.contractId === currentContractId)).reduce((s,a) => s + parseFloat(a.amount || 0), 0);
-               }, 0);
+               const rentPaidForClosure = _ubCovered(payments,contractStart,actualEndDate,currentContractId).total;
+               if((driver.oldDebtDetails||[]).some(o=>o.contractId===currentContractId)) {alert('انتهى هذا العقد وله تسوية بالفعل. لا حاجة لإنهائه مرة ثانية.');return;}
               if (driver.contractType === 'daily') {
                   const dailyWage = parseFloat(driver.dailyRent || driver.dailyWage || 0);
                   const days = Math.floor((actualEndDate - contractStart) / (1000 * 60 * 60 * 24));
@@ -2850,7 +2821,7 @@
                         sourceNeedsReview: true
                        });
                    }
-                   if (calc.carryOver > 0) {
+                   if (calc.carryOver !== 0) {
                        oldDebtDetails.push({
                            id: `${contractId}-closure`,
                            contractId,
@@ -2861,8 +2832,9 @@
                            rate: driver.contractType === 'monthly' ? parseFloat(driver.monthlyPayment || 0) : parseFloat(driver.dailyRent || driver.dailyWage || 0),
                            expectedRent: Math.round(calc.expectedRent * 1000) / 1000,
                            paidDuringContract: Math.round(calc.paidRent * 1000) / 1000,
-                           originalAmount: Math.round(calc.carryOver * 1000) / 1000,
-                           remainingAmount: Math.round(calc.carryOver * 1000) / 1000,
+                           originalAmount: Math.max(0,_ubMoney(calc.carryOver)),
+                           contractCredit: Math.max(0,_ubMoney(-calc.carryOver)),
+                           remainingAmount: Math.max(0,_ubMoney(calc.carryOver)),
                            createdAt: new Date(),
                            createdBy: currentUser.name || currentUser.email,
                            status: 'open',
@@ -2891,7 +2863,7 @@
                    const endDriverUpdate = {
                       contractEndDate: calc.actualEndDate,
                       isActive: false,
-                       oldDebts: Math.round((calc.oldDebtsNew + legacyResidual) * 1000) / 1000,
+                       oldDebts: _ubMoney(calc.oldDebtsNew),
                        oldDebtDetails,
                       contractHistory: existingHistory,
                       updatedAt: new Date(),
@@ -2931,8 +2903,8 @@
                        const liveDetails = Array.isArray(live.oldDebtDetails) ? live.oldDebtDetails : [];
                        const detailIds = new Set(liveDetails.map(d => d.id));
                        const mergedDetails = liveDetails.concat(oldDebtDetails.filter(d => d && d.id && !detailIds.has(d.id)));
-                       let mergedHistory = liveHistory.map(h => h && h.contractId === contractId
-                           ? { ...h, sealed:true, type:'إنهاء عقد', carryOver:calc.carryOver, transferredToOldDebts:calc.carryOver, actualEndDate:calc.actualEndDate }
+                       let mergedHistory = liveHistory.map(h => h && h.note!=='تعديل عقد' && h.type!=='تعديل' && (h.contractId===contractId || (!h.contractId && h.startDate && +_ubDate(h.startDate)===+liveStart))
+                           ? { ...h, contractId, endDate:calc.actualEndDate, expectedRent:calc.expectedRent,paidRent:calc.paidRent, sealed:true, type:'إنهاء عقد', carryOver:calc.carryOver, transferredToOldDebts:calc.carryOver, actualEndDate:calc.actualEndDate }
                            : h);
                        if (!mergedHistory.some(h => h && h.contractId === contractId)) {
                            mergedHistory = mergedHistory.concat(existingHistory.filter(h => h && h.contractId === contractId));
@@ -2986,7 +2958,7 @@
             const driver = allDrivers.find(d => d.id === editOldDebtsDriverId);
             if (!driver) return;
 
-            const oldValue = parseFloat(driver.oldDebts || 0);
+            const oldValue = _ubOpeningForEdit(editOldDebtsDriverId,driver,allPayments);
 
             try {
                 // إضافة سجل التعديل إلى contractHistory
@@ -3002,7 +2974,7 @@
 
                 const currentHistory = driver.contractHistory || [];
                 const updatedHistory = [...currentHistory, historyEntry];
-                const updatedDebtDetails = Array.isArray(driver.oldDebtDetails) ? driver.oldDebtDetails.map(d => ({ ...d })) : [];
+                const updatedDebtDetails = _ubNatural(editOldDebtsDriverId,driver,allPayments.filter(p=>p.driverId===editOldDebtsDriverId),new Date());
                 if (updatedDebtDetails.length) {
                     let detailedTotal = updatedDebtDetails.reduce((s, d) => s + (parseFloat(d.originalAmount || 0) + parseFloat(d.adjustmentAmount || d.signedAdjustment || 0)), 0);
                     let delta = Math.round((newValue - detailedTotal) * 1000) / 1000;
@@ -3033,7 +3005,7 @@
                     const liveSnap = await tx.get(driverRef);
                     if (!liveSnap.exists()) throw new Error('السائق غير موجود');
                     const live = liveSnap.data() || {};
-                    if (parseFloat(live.oldDebts || 0) !== oldValue ||
+                    if (parseFloat(live.oldDebts || 0) !== parseFloat(driver.oldDebts || 0) ||
                         JSON.stringify(live.contractHistory || []) !== JSON.stringify(currentHistory) ||
                         JSON.stringify(live.oldDebtDetails || []) !== JSON.stringify(driver.oldDebtDetails || [])) {
                         throw new Error('تغيرت بيانات الدين أثناء التعديل؛ أعد فتح النافذة وحاول مجدداً');

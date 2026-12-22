@@ -533,7 +533,7 @@
       </div>
 
     <!-- Firebase SDK -->
-    <script src="unified-balance.js?v=034"></script>
+    <script src="unified-balance.js?v=035"></script>
     <script type="module">
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js';
         import { getFirestore, doc, getDoc, updateDoc, getDocs, collection, query, where, onSnapshot, addDoc, serverTimestamp, runTransaction } from 'https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore.js';
@@ -1030,7 +1030,7 @@
         function renderOldDebtAudit() {
             const el = document.getElementById('oldDebtAuditContainer');
             if (!el) return;
-            const details = Array.isArray(driverData.oldDebtDetails) ? driverData.oldDebtDetails : [];
+            const details = window.calculateDriverDebtDetailed(driverId,driverData,driverPayments).oldDebtDetails;
             const paymentParts = p => {
                 if (String(p.status || '').toLowerCase() === 'voided') return [];
                 if (Array.isArray(p.allocations) && p.allocations.length) return p.allocations.map(a => ({...a, amount:Number(a.amount ?? a.allocationAmount ?? 0)}));
@@ -1046,7 +1046,7 @@
             html += details.map((o, i) => {
                 const id = o.id || `legacy-debt-${driverId}-${i + 1}`;
                 const original = Number(o.originalAmount ?? o.amount ?? 0);
-                const remaining = Math.max(0, original - allocatedFor(id));
+                const remaining = o.remainingAmount;
                 const allocated = oldPayments.filter(p => paymentParts(p).some(a => a.allocationKind === 'oldDebt' && a.obligationId === id));
                 return `<details class="audit-debt-card" open><summary>📄 ${o.contractLabel || 'دين عقد سابق'} — المتبقي ${remaining.toFixed(3)} د.ك</summary>
                     <div class="audit-debt-grid">
@@ -1055,6 +1055,8 @@
                       <div><span>الأجرة</span><strong>${Number(o.rate || 0).toFixed(3)} د.ك</strong></div>
                       <div><span>استحقاق العقد</span><strong>${Number(o.expectedRent || 0).toFixed(3)} د.ك</strong></div>
                       <div><span>مدفوع أثناء العقد</span><strong>${Number(o.paidDuringContract || 0).toFixed(3)} د.ك</strong></div>
+                        ${o.leaveCredit?`<div><span>خصم الإجازة</span><strong>${Number(o.leaveCredit).toFixed(3)} د.ك</strong></div>`:''}
+                        ${o.postEndPaid?`<div><span>دفعات قديمة بعد انتهاء العقد</span><strong>${Number(o.postEndPaid).toFixed(3)} د.ك</strong></div>`:''}
                       <div><span>المرحّل</span><strong>${original.toFixed(3)} د.ك</strong></div>
                       <div><span>الحالة</span><strong>${o.status || (remaining ? 'مفتوح' : 'مسدد')}</strong></div>
                       <div><span>أنشأ بواسطة</span><strong>${o.createdBy || 'غير مسجل'}</strong></div>
