@@ -275,7 +275,7 @@
     @media(max-width:800px){ .monitor-intro{display:block;} .monitor-count{display:inline-block;margin-top:8px;} .detail-grid,.audit-card-top{grid-template-columns:1fr;} .audit-card > summary{align-items:flex-start;} }
     @media(max-width:800px){ .decision-grid{grid-template-columns:1fr;} .container{padding:10px;} .header{padding:14px;} .kpi-grid{grid-template-columns:repeat(2,1fr);} }
   </style>
-  </head>
+  <link rel="stylesheet" href="owner-desk.css?v=1"></head>
   <body>
 
   <div id="loadingOverlay" class="loading"><div class="spinner"></div></div>
@@ -305,8 +305,8 @@
 
     <div class="header">
       <div>
-        <h1>🚖 لوحة المالك — White Horse Taxi</h1>
-        <div class="meta"><span id="lastUpdateTime">—</span> · <span id="liveStatus">🟢 مباشر</span></div>
+        <h1>لوحة المالك <small>WHITE HORSE</small></h1>
+        <div class="meta"><span id="lastUpdateTime">—</span> · <span id="liveStatus">جاري الاتصال</span></div>
       </div>
       <div class="meta">
         <div class="search-box">
@@ -316,22 +316,19 @@
                  onfocus="if(this.value)onDriverSearch(this.value)">
           <div class="search-results" id="searchResults"></div>
         </div>
-        <button class="btn outline" onclick="loadAllData()">🔄 تحديث</button>
-        <button class="btn outline" onclick="exportCSV()">📥 تصدير CSV</button>
-        <button class="btn outline" onclick="window.print()">🖨️ طباعة</button>
+        <button class="btn outline" onclick="loadAllData()">تحديث</button>
+        <button class="btn outline" onclick="exportCSV()">تصدير CSV</button>
+        <button class="btn outline" onclick="window.print()">طباعة</button>
         <button class="btn outline" onclick="signOut()">خروج</button>
       </div>
     </div>
 
-    <div class="tabs">
-      <button class="tab-btn active" onclick="switchTab('home')">🏠 الرئيسية</button>
-      <button class="tab-btn" onclick="switchTab('drivers')">👤 السائقين</button>
-      <button class="tab-btn" onclick="switchTab('weekly')">📅 تقرير الأسبوع</button>
-      <button class="tab-btn" onclick="switchTab('monthly')">🗓️ الشهريين</button>
-      <button class="tab-btn" onclick="switchTab('monitor')">🛡️ رقابة المحاسب</button>
-      <button class="tab-btn" onclick="switchTab('ledger')">الإقفال والتدقيق</button>
-    </div>
-
+    <nav id="deskNav" aria-label="أقسام المالك"></nav>
+    <section id="deskRange"></section>
+    <section id="tab-finance" class="tab-content"></section>
+    <section id="tab-control" class="tab-content"></section>
+    <section id="tab-more" class="tab-content"></section>
+    <dialog id="privateDecision"></dialog>
     <div id="tab-home" class="tab-content active"></div>
     <div id="tab-drivers" class="tab-content"></div>
     <div id="tab-weekly" class="tab-content"></div>
@@ -378,7 +375,7 @@
   /* ================= STATE ================= */
   let gDrivers = [], gPayments = [], gExpenses = [], gRevenues = [], gEditHistory = [], gOwnerNotes = [];
   let gDriverMap = {}, gAuthUser = null, gLiveUnsub = null, gOwnerNotesUnsub = null, gAutoTimer = null;
-  let gLastEditTs = 0;
+  let loadVersion=0, gLastEditTs = 0;
   let gWeekOffset = 0; // 0 = الأسبوع الحالي، 1 = الأسبوع الماضي ...
   let gDriverTransferFilter = 'all';
   let gActiveTab = 'home';            // التبويب المفتوح حالياً (لتنقّل البوب أب)
@@ -447,8 +444,7 @@
   /* ================= TABS ================= */
   function switchTab(name) {
     gActiveTab = name;
-    const tabs = ['home','drivers','weekly','monthly','monitor','ledger'];
-    document.querySelectorAll('.tab-btn').forEach((b,i) => b.classList.toggle('active', tabs[i] === name));
+    window.OwnerDesk?.select(name);
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     document.getElementById('tab-' + name).classList.add('active');
     if(name==='ledger') window.OwnerLedger.open();
@@ -456,21 +452,22 @@
 
   /* ================= LOAD ================= */
   async function loadAllData() {
-    const db = firebase.firestore();
+    const version=++loadVersion, db = firebase.firestore();
     try {
       const [dSnap, pSnap, expensesSnap, revenuesSnap, historySnap, ownerNotesSnap] = await Promise.all([
-        db.collection('drivers').get(),
-        db.collection('driverPayments').get(),
-        db.collection('expenses').get(),
-        db.collection('revenues').get(),
-        db.collection('editHistory').orderBy('timestamp','desc').limit(200).get(),
-        db.collection('ownerNotes').get()
+        db.collection('drivers').get({source:'server'}),
+        db.collection('driverPayments').get({source:'server'}),
+        db.collection('expenses').get({source:'server'}),
+        db.collection('revenues').get({source:'server'}),
+        db.collection('editHistory').orderBy('timestamp','desc').limit(200).get({source:'server'}),
+        db.collection('ownerNotes').get({source:'server'})
       ]);
-      gDrivers = dSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if(version!==loadVersion||!gAuthUser||firebase.auth().currentUser?.email!==OWNER_EMAIL)return;
+      gDrivers = dSnap.docs.map(d => ({ ...d.data(),id: d.id }));
       gDriverMap = {}; gDrivers.forEach(d => gDriverMap[d.id] = d);
-      gPayments = pSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      gExpenses = expensesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      gRevenues = revenuesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      gPayments = pSnap.docs.map(d => ({ ...d.data(),id: d.id }));
+      gExpenses = expensesSnap.docs.map(d => ({ ...d.data(),id: d.id }));
+      gRevenues = revenuesSnap.docs.map(d => ({ ...d.data(),id: d.id }));
       const auditCache = new Map(gEditHistory.map(e => [e.id,e]));
       historySnap.docs.forEach(d => auditCache.set(d.id,{...d.data(),id:d.id}));
       gEditHistory = [...auditCache.values()];
@@ -479,13 +476,15 @@
       renderAll();
       document.getElementById('lastUpdateTime').textContent = '🕒 ' + new Date().toLocaleTimeString('ar-KW');
     } catch(e) {
+      if(version!==loadVersion)return;
+      window.OwnerDesk?.failed();
       console.error(e);
       alert('خطأ تحميل: ' + e.message);
     }
   }
 
   function renderAll() {
-    buildHome();
+    window.OwnerDesk?.loaded();
     buildDriversTab();
     buildWeeklyReport();
     buildMonthlyGrid();
@@ -549,7 +548,7 @@
     const stack = document.getElementById('toastStack');
     const t = document.createElement('div');
     t.className = 'toast';
-    t.innerHTML = `<div class="ttitle">${title}</div><div class="tbody">${body}</div>`;
+    t.innerHTML = `<div class="ttitle">${escapeHtml(title)}</div><div class="tbody">${escapeHtml(body)}</div>`;
     stack.appendChild(t);
     setTimeout(() => t.remove(), 12000);
     // صوت تنبيه
@@ -1898,7 +1897,7 @@
     try {
       await commitOwnerPrivateMutation(noteDriver.id,{kind:'note',entry,driverName:noteDriver.name||noteDriver.id,
         reason:'إضافة ملاحظة مالك خاصة'},'owner-dashboard.html/addOwnerNote');
-      txt.value = '';
+      if(txt.value.trim()===text)txt.value = '';
       status.innerHTML = '<span style="color:#3fb950;">✅ انضافت الملاحظة</span>';
       setTimeout(() => { status.textContent = ''; }, 3000);
       if (gModalDriver && gModalDriver.id === noteDriver.id) loadOwnerNotes(noteDriver.id);
@@ -2271,7 +2270,7 @@
       const last=pays.map(p=>toDate(p.date)).filter(Boolean).sort((a,b)=>b-a)[0];
       if(x.status==='بلا عقد') out.push({d,kind:'critical',title:'بلا عقد',reason:'ما في عقد صالح يحكم الاستحقاق الحالي'});
       if(end&&!x.contractEnded&&((end-now)/86400000)<=30&&((end-now)/86400000)>=0) out.push({d,kind:'watch',title:'العقد ينتهي قريب',reason:`ينتهي خلال ${Math.ceil((end-now)/86400000)} يوم`});
-      if(x.contractEnded&&pays.some(p=>{const q=toDate(p.date);return q&&q>end})) out.push({d,kind:'critical',title:'دفعات بعد انتهاء العقد',reason:'وصلت دفعة بعد تاريخ نهاية العقد'});
+      if(x.contractEnded&&pays.some(p=>{const q=toDate(p.date);return q&&q>end})) out.push({d,kind:'watch',title:'سداد بعد الانتهاء',reason:'قد يكون تسوية طبيعية. راجع التخصيص قبل الحكم.'});
       if(x.totalDebt>Math.max(100,x.dailyWage*15)&&x.totalDebt-(d._lastDebt||x.totalDebt)>Math.max(50,x.dailyWage*4)) out.push({d,kind:'critical',title:'الدين يرتفع بسرعة',reason:'الدين الحالي أعلى بوضوح من آخر قراءة'});
       if(last&&((now-last)/86400000)>14) out.push({d,kind:'watch',title:'توقف عن السداد',reason:`آخر سداد ${fmtDate(last)}`});
       if(h.state!=='online') out.push({d,kind:'watch',title:'التتبع يحتاج متابعة',reason:`${trackingLabel(d).replace(/<[^>]+>/g,'')}`});
@@ -2280,36 +2279,12 @@
     });
     return out;
   }
-  function buildHome(){
-    const s=cashSummary(), items=priorityItems(), noContract=gDrivers.filter(d=>detailed(d).status==='بلا عقد'), expiring=gDrivers.filter(d=>{const e=toDate(detailed(d).contractEnd);return e&&!detailed(d).contractEnded&&((e-new Date())/86400000)<=30&&e>=new Date();}), ended=gDrivers.filter(d=>detailed(d).contractEnded);
-    const monthEnd=new Date(); monthEnd.setMonth(monthEnd.getMonth()+1,0); monthEnd.setHours(23,59,59,999);
-    const recent=gPayments.filter(p=>isIncomingPayment(p)&&dateOf(p)>new Date(Date.now()-28*86400000));
-    const daily=recent.reduce((m,p)=>{const k=dateOf(p).toISOString().slice(0,10);m[k]=(m[k]||0)+Number(p.amount||0);return m;},{}), regular=Object.values(daily).length?Object.values(daily).reduce((a,b)=>a+b,0)/Object.values(daily).length:0;
-    const daysLeft=Math.max(1,Math.ceil((monthEnd-new Date())/86400000)), forecast=regular*daysLeft;
-    document.getElementById('tab-home').innerHTML=`
-      <div class="section-kicker">مركز القرار · اليوم</div>
-      <div class="decision-grid">
-        <div class="card"><h3>الأولوية الآن <span class="badge cat-critical">${items.length}</span></h3>
-          ${items.length?items.slice(0,14).map(i=>`<div class="followup ${i.kind}" ${i.d?`onclick="openDriverModal('${safe(i.d.id)}')"`:''}><b>${safe(i.title)}${i.d?' · '+safe(i.d.name||i.d.id):''}</b><div class="small-muted">${safe(i.reason)}${i.d?' · فتح ملف السائق':''}</div></div>`).join(''):'<div class="empty-state">ما في عناصر تحتاج قرار حالياً</div>'}
-        </div>
-        <div class="card"><h3>صورة النقد</h3>
-          ${[['إيجارات محصلة',s.rent],['ديون قديمة محصلة',s.old],['مخالفات محصلة',s.vio],['إقامات محصلة',s.res],['سلف محصلة',s.adv],['إيراد خارجي',s.external],['رسوم الرواتب',s.salaryIncome],['الإيرادات',s.income],['تحصيل مستحقات',s.receivableSettlement],['إجمالي المستلم',s.received],['مصاريف مباشرة',-s.expenses],['مدفوع عن السائقين',-s.recoverableCost],['إجمالي المصروفات',-s.spent],['صافي التدفق',s.net]].map(r=>`<div class="money-row"><span>${r[0]}</span><b>${money(r[1])}</b></div>`).join('')}
-        </div>
-      </div>
-      <div class="kpi-grid">
-       ${[['إيجارات محصلة',s.rent,'green'],['قديم محصل',s.old,'blue'],['مخالفات محصلة',s.vio,'orange'],['إقامات محصلة',s.res,'purple'],['سلف محصلة',s.adv,'blue'],['شركة دفعت مخالفات',s.companyV,'red'],['إيراد خارجي',s.external,'green'],['صافي التدفق',s.net,s.net>=0?'green':'red']].map(x=>`<div class="kpi ${x[2]}"><div class="lbl">${x[0]}</div><div class="val">${money(x[1])}</div><div class="sub">الفترة الحالية · بدون تحويلات</div></div>`).join('')}
-      </div>
-      <div class="card"><h3>رادار العقود</h3><div class="mini-grid">
-       ${[['بلا عقد',noContract.length,'critical'],['تنتهي خلال 30 يوم',expiring.length,'watch'],['منتهية',ended.length,'danger'],['بيانات تحتاج تدقيق',contractInconsistencies().length,'watch']].map(x=>`<div class="kpi ${x[2]}"><div class="lbl">${x[0]}</div><div class="radar-count">${x[1]}</div></div>`).join('')}</div>
-      </div>
-      <div class="decision-grid"><div class="card"><h3>توقع التحصيل · تقديري</h3><div class="money-row"><span>المتوقع لنهاية الشهر</span><b>${money(forecast)}</b></div><div class="money-row"><span>المحصّل حتى الآن</span><b>${money(s.received-s.external)}</b></div><div class="small-muted">تقدير محافظ مبني على انتظام التحصيل خلال آخر 28 يوم، وليس وعداً.</div></div>
-      <div class="card"><h3>صحة التتبع</h3>${gDrivers.slice(0,5).map(d=>`<div class="money-row"><span>${safe(d.name||d.id)}</span><b>${trackingLabel(d)}</b></div>`).join('')}</div></div>`;
-  }
   function contractInconsistencies(){ return gDrivers.filter(d=>{const x=detailed(d);return (x.contractStart&&x.contractEnd&&x.contractEnd<x.contractStart)||(d.contractType==='monthly'&&!Number(d.monthlyPayment));}); }
   function buildDriversTab(){
+    const previousSearch=document.getElementById('driverTableSearch')?.value||'';
     const rows=gDrivers.filter(d=>!d.isArchived);
     document.getElementById('tab-drivers').innerHTML=`<div class="card"><div class="section-kicker">الملفات المالية والتشغيلية</div><h3>السائقين</h3><input id="driverTableSearch" placeholder="بحث بالاسم أو الرقم" oninput="renderDriverRows(this.value)"><div class="table-wrap"><table><thead><tr><th>السائق</th><th>الحالة المالية</th><th>الدين الموحد</th><th>آخر سداد</th><th>العقد</th><th>التتبع</th><th></th></tr></thead><tbody id="driverRows"></tbody></table></div></div>`;
-    window.renderDriverRows=function(value){const v=(value||'').toLowerCase(),body=document.getElementById('driverRows');if(!body)return;body.innerHTML=rows.filter(d=>(d.name||'').toLowerCase().includes(v)||d.id.toLowerCase().includes(v)||(d.employeeNumber||'').toLowerCase().includes(v)).map(d=>{const x=detailed(d);return `<tr><td class="name" onclick="openDriverModal('${safe(d.id)}')">${safe(d.name||d.id)}<div class="small-muted">${safe(d.employeeNumber||d.id)}</div></td><td><span class="badge ${x.status==='منتظم'?'cat-excellent':x.status==='بلا عقد'?'cat-critical':'cat-watch'}">${x.status}</span></td><td>${money(x.totalDebt)}<div class="small-muted">تأخير ${money(x.lateAmount)}</div></td><td>${fmtDate(x.lastPayment)}</td><td>${x.contractEnded?'منتهي':x.contractStart?fmtDate(x.contractStart):'بلا عقد'}</td><td>${trackingLabel(d)}</td><td><button class="btn outline" onclick="openDriverModal('${safe(d.id)}')">فتح الملف</button></td></tr>`}).join('')||'<tr><td colspan="7">ما في نتائج</td></tr>';};renderDriverRows('');}
+    window.renderDriverRows=function(value){const v=(value||'').toLowerCase(),body=document.getElementById('driverRows');if(!body)return;body.innerHTML=rows.filter(d=>(d.name||'').toLowerCase().includes(v)||d.id.toLowerCase().includes(v)||(d.employeeNumber||'').toLowerCase().includes(v)).map(d=>{const x=detailed(d);return `<tr><td class="name" onclick="openDriverModal('${safe(d.id)}')">${safe(d.name||d.id)}<div class="small-muted">${safe(d.employeeNumber||d.id)}</div></td><td><span class="badge ${x.status==='منتظم'?'cat-excellent':x.status==='بلا عقد'?'cat-critical':'cat-watch'}">${x.status}</span></td><td>${money(x.totalDebt)}<div class="small-muted">تأخير ${money(x.lateAmount)}</div></td><td>${fmtDate(x.lastPayment)}</td><td>${x.contractEnded?'منتهي':x.contractStart?fmtDate(x.contractStart):'بلا عقد'}</td><td>${trackingLabel(d)}</td><td><button class="btn outline" onclick="openDriverModal('${safe(d.id)}')">فتح الملف</button></td></tr>`}).join('')||'<tr><td colspan="7">ما في نتائج</td></tr>';};document.getElementById('driverTableSearch').value=previousSearch;renderDriverRows(previousSearch);}
    function monitorStoredObject(key){
      try{const value=JSON.parse(localStorage.getItem(key)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}catch(_){return{};}
    }
@@ -2535,33 +2510,18 @@
   priorityItems=function(){
     const out=[],now=new Date();
     gDrivers.filter(d=>!d.isArchived).forEach(d=>{
-      const x=detailed(d),h=trackingHealth(d),series=chartBuckets(d,30);
-      const old7=chartBuckets(d,7),past=old7.length?old7[0].totalDebt:x.totalDebt, rise=x.totalDebt-past;
+      const x=detailed(d),h=trackingHealth(d),pastDay=new Date(Date.now()-7*86400000);
+      const past=calcDebtAtDate(d,pastDay), rise=x.totalDebt-past;
        const end=toDate(x.contractEnd), pays=gPayments.filter(p=>p.driverId===d.id&&String(p.status||'').toLowerCase()!=='voided'&&ownerEligibleSettlementParts(p).length).map(p=>toDate(p.date)).filter(Boolean).sort((a,b)=>b-a);
       if(x.status==='بلا عقد')out.push({d,kind:'critical',title:'بلا عقد',reason:'ما في عقد صالح يحكم الاستحقاق الحالي'});
       if(end&&!x.contractEnded&&((end-now)/86400000)<=30&&end>=now)out.push({d,kind:'watch',title:'العقد ينتهي قريب',reason:`ينتهي خلال ${Math.ceil((end-now)/86400000)} يوم`});
-      if(x.contractEnded&&pays.some(p=>p>end))out.push({d,kind:'critical',title:'دفعات بعد انتهاء العقد',reason:'وصلت دفعة بعد تاريخ نهاية العقد'});
+      if(x.contractEnded&&pays.some(p=>p>end))out.push({d,kind:'watch',title:'سداد بعد الانتهاء',reason:'قد يكون تسوية طبيعية. راجع التخصيص قبل الحكم.'});
       if(rise>Math.max(50,(x.dailyWage||0)*4))out.push({d,kind:'critical',title:'الدين يرتفع بسرعة',reason:`ارتفع تقريباً ${money(rise)} خلال آخر 7 أيام`});
       if(pays[0]&&((now-pays[0])/86400000)>14)out.push({d,kind:'watch',title:'توقف عن السداد',reason:`آخر سداد ${fmtDate(pays[0])}`});
       if(h.state!=='online')out.push({d,kind:'watch',title:'التتبع يحتاج متابعة',reason:`${h.state==='stale'?'آخر تحديث متأخر':'السائق غير متصل'}`});
     });
-    gEditHistory.filter(e=>monitorReason(e)).slice(0,5).forEach(e=>out.push({d:gDriverMap[e.driverId],kind:'watch',title:'عملية محاسب تحتاج مراجعة',reason:monitorReason(e)}));
+
     return out;
-  };
-  const oldBuildHome=buildHome;
-  buildHome=function(){
-    oldBuildHome();
-    const s=cashSummary(),rows=gDrivers.filter(d=>!d.isArchived),groups=[
-      ['بلا عقد',rows.filter(d=>detailed(d).status==='بلا عقد')],
-      ['ينتهي خلال 7 أيام',rows.filter(d=>{const x=detailed(d),z=toDate(x.contractEnd);return z&&!x.contractEnded&&z>=new Date()&&(z-new Date())/86400000<=7;})],
-      ['ينتهي خلال 14 يوم',rows.filter(d=>{const x=detailed(d),z=toDate(x.contractEnd);return z&&!x.contractEnded&&z>=new Date()&&(z-new Date())/86400000<=14;})],
-      ['ينتهي خلال 30 يوم',rows.filter(d=>{const x=detailed(d),z=toDate(x.contractEnd);return z&&!x.contractEnded&&z>=new Date()&&(z-new Date())/86400000<=30;})],
-      ['منتهي',rows.filter(d=>detailed(d).contractEnded)],
-      ['بيانات غير متسقة',contractInconsistencies()]
-    ];
-    document.querySelector('#tab-home .card:nth-of-type(3)')?.insertAdjacentHTML('afterend',`<div class="card"><h3>رادار العقود · قائمة القرار</h3>${groups.map(g=>`<div class="money-row"><b>${g[0]} (${g[1].length})</b><span>${g[1].slice(0,8).map(d=>`<button class="btn outline" style="margin:2px" onclick="openDriverModal('${safe(d.id)}')">${safe(d.name||d.id)}</button>`).join('')||'لا يوجد'}</span></div>`).join('')}</div>`);
-    document.querySelector('#tab-home .section-kicker').textContent='مركز القرار · من بداية الشهر إلى اليوم';
-    document.querySelectorAll('#tab-home .kpi .sub').forEach(e=>e.textContent='من بداية الشهر · بدون تحويلات');
   };
   window.saveFollowup=async function(id){
     try{
@@ -2585,7 +2545,7 @@
     renderOwnerChart(id);
     loadOwnerNotes(id);
     firebase.firestore().collection('ownerNotes').doc(id).get().then(s=>{
-      if(gModalDriver?.id!==id)return;
+      if(gModalDriver?.id!==id||document.getElementById('fuStatus')?.dataset.dirty)return;
       const note=s.exists?s.data():{};
       d.ownerNotes=note;
       document.getElementById('fuStatus').value=note.followUpStatus||'no follow-up';
@@ -2603,7 +2563,9 @@
   <script src="owner-balance-provenance.js?v=035"></script>
   <script src="owner-driver-tabs.js?v=202610-changes-default"></script>
   <script src="owner-live-check.js?v=1"></script>
-  <script src="owner-ledger.js?v=1"></script>
+  <script src="owner-ledger.js?v=2"></script>
+  <script src="owner-desk-core.js?v=1"></script>
+  <script src="owner-desk.js?v=1"></script>
   </body>
   </html>
   
