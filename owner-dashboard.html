@@ -329,6 +329,7 @@
       <button class="tab-btn" onclick="switchTab('weekly')">📅 تقرير الأسبوع</button>
       <button class="tab-btn" onclick="switchTab('monthly')">🗓️ الشهريين</button>
       <button class="tab-btn" onclick="switchTab('monitor')">🛡️ رقابة المحاسب</button>
+      <button class="tab-btn" onclick="switchTab('ledger')">الإقفال والتدقيق</button>
     </div>
 
     <div id="tab-home" class="tab-content active"></div>
@@ -336,6 +337,7 @@
     <div id="tab-weekly" class="tab-content"></div>
     <div id="tab-monthly" class="tab-content"></div>
     <div id="tab-monitor" class="tab-content"></div>
+    <section id="tab-ledger" class="tab-content" aria-label="الإقفال والتدقيق"></section>
 
   </div>
 
@@ -445,10 +447,11 @@
   /* ================= TABS ================= */
   function switchTab(name) {
     gActiveTab = name;
-    const tabs = ['home','drivers','weekly','monthly','monitor'];
+    const tabs = ['home','drivers','weekly','monthly','monitor','ledger'];
     document.querySelectorAll('.tab-btn').forEach((b,i) => b.classList.toggle('active', tabs[i] === name));
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     document.getElementById('tab-' + name).classList.add('active');
+    if(name==='ledger') window.OwnerLedger.open();
   }
 
   /* ================= LOAD ================= */
@@ -2599,6 +2602,8 @@
   </script>
   <script src="owner-balance-provenance.js?v=035"></script>
   <script src="owner-driver-tabs.js?v=202610-changes-default"></script>
+  <script src="owner-live-check.js?v=1"></script>
+  <script src="owner-ledger.js?v=1"></script>
   </body>
   </html>
   
