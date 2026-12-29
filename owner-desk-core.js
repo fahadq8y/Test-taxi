@@ -315,7 +315,14 @@
       })
       .filter((g) => g.unknown || g.drop > 0);
   }
+  function staff(x) {
+    return (
+      /^(accountant|محاسب|المحاسب)$/i.test(x.role) ||
+      /^(رامي|rami|محاسب|المحاسب|accountant)(\s|$)/i.test(x.actor.trim())
+    );
+  }
   const api = {
+    staff,
     day,
     move,
     period,

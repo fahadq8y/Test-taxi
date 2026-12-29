@@ -749,11 +749,7 @@
     $("proof").innerHTML = proof;
   }
   function control() {
-    const staff = audit.filter(
-      (x) =>
-        /^(accountant|محاسب|المحاسب)$/i.test(x.role) ||
-        /^(رامي|rami|محاسب|المحاسب|accountant)(\s|$)/i.test(x.actor.trim()),
-    );
+    const staff = audit.filter(OwnerDeskCore.staff);
     const stats = Object.entries({
       today: "اليوم",
       week: "الأسبوع",
@@ -809,6 +805,8 @@
             select("view", "العرض", {
               changes: "التغييرات",
               alerts: "المؤشرات",
+              work: "شغل المحاسب",
+              cancel: "الحذف والإلغاء",
               new: "منذ آخر تأكيد · كل الفترات",
             }) +
             select("actor", "المنفّذ", options(audit.map((x) => x.actor))) +
@@ -847,6 +845,8 @@
           (f.view === "new" ? !seen.has(x.id) : inside(x.day, range)) &&
           (f.view !== "changes" || !x.add) &&
           (f.view !== "alerts" || g.flags.size) &&
+          (f.view !== "work" || OwnerDeskCore.staff(x)) &&
+          (f.view !== "cancel" || x.del || x.meta.action === "void") &&
           (!f.actor || x.actor === f.actor) &&
           (!f.id || x.ids.includes(f.id)) &&
           (!f.type || x.meta.recordType === f.type) &&
@@ -962,8 +962,7 @@
               ),
             )
             .join("") || hint("لا قرارات بعد"),
-        ) +
-        `<section id="owner-assistant">${card("المساعد المالي", "بانتظار تفعيل المساعد")}</section>`,
+        ),
     );
   }
   function render() {
@@ -1023,6 +1022,26 @@
       : hint("السجل الحالي غير متاح");
   }
   window.OwnerDesk = {
+    inspect(tab, dates, kind) {
+      if (!ready || !allowed()) return false;
+      if (dates) {
+        preset = "custom";
+        changeRange(dates);
+      }
+      if (tab === "control")
+        filters = {
+          view:
+            kind === "pending"
+              ? "new"
+              : kind === "work"
+                ? "work"
+                : kind === "cancel"
+                  ? "cancel"
+                  : "",
+        };
+      switchTab(tab);
+      return true;
+    },
     reference,
     loaded,
     failed() {
