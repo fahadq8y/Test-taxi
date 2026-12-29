@@ -275,7 +275,7 @@
     @media(max-width:800px){ .monitor-intro{display:block;} .monitor-count{display:inline-block;margin-top:8px;} .detail-grid,.audit-card-top{grid-template-columns:1fr;} .audit-card > summary{align-items:flex-start;} }
     @media(max-width:800px){ .decision-grid{grid-template-columns:1fr;} .container{padding:10px;} .header{padding:14px;} .kpi-grid{grid-template-columns:repeat(2,1fr);} }
   </style>
-  <link rel="stylesheet" href="owner-desk.css?v=1"></head>
+  <link rel="manifest" href="owner.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="stylesheet" href="owner-desk.css?v=1"></head>
   <body>
 
   <div id="loadingOverlay" class="loading"><div class="spinner"></div></div>
@@ -327,7 +327,7 @@
     <section id="deskRange"></section>
     <section id="tab-finance" class="tab-content"></section>
     <section id="tab-control" class="tab-content"></section>
-    <section id="tab-more" class="tab-content"></section>
+    <section id="tab-more" class="tab-content"><div id="owner-alert-settings" class="desk card"></div><div id="owner-more-content"></div></section><dialog id="ownerNotice" class="desk card"></dialog>
     <dialog id="privateDecision"></dialog>
     <div id="tab-home" class="tab-content active"></div>
     <div id="tab-drivers" class="tab-content"></div>
@@ -393,6 +393,8 @@
       document.getElementById('accessDenied').style.display = 'flex';
       return;
     }
+    document.getElementById('emailLogin').style.display = 'none';
+    document.getElementById('pwInput').value='';
     gAuthUser = user;
     document.getElementById('mainContent').style.display = 'block';
     loadAllData();
@@ -434,6 +436,7 @@
     }
   }
   async function signOut() {
+    await window.OwnerAlerts?.logout();
     if (gLiveUnsub) gLiveUnsub();
     if (gOwnerNotesUnsub) gOwnerNotesUnsub();
     if (gAutoTimer) clearInterval(gAutoTimer);
@@ -2565,7 +2568,8 @@
   <script src="owner-live-check.js?v=1"></script>
   <script src="owner-ledger.js?v=2"></script>
   <script src="owner-desk-core.js?v=1"></script>
-  <script src="owner-desk.js?v=1"></script>
+  <script src="owner-desk.js?v=2"></script>
+  <script src="owner-alerts.js?v=1"></script>
   </body>
   </html>
   

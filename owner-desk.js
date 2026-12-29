@@ -937,7 +937,7 @@
   }
   function more() {
     replace(
-      $("tab-more"),
+      $("owner-more-content"),
       card(
         "التقارير والأدوات",
         go("تقرير الأسبوع", "weekly") +
@@ -963,7 +963,7 @@
             )
             .join("") || hint("لا قرارات بعد"),
         ) +
-        `<section id="owner-alert-settings">${card("إعدادات التنبيهات", "بانتظار تفعيل التنبيهات")}</section><section id="owner-assistant">${card("المساعد المالي", "بانتظار تفعيل المساعد")}</section>`,
+        `<section id="owner-assistant">${card("المساعد المالي", "بانتظار تفعيل المساعد")}</section>`,
     );
   }
   function render() {
