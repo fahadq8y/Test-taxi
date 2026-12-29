@@ -50,6 +50,7 @@
     `<div class="mini-grid">${cells.map(([k, v]) => `<div class="kpi"><div class="lbl">${esc(k)}</div><strong>${v}</strong></div>`).join("")}</div>`;
   const detail = (title, body) =>
     `<details class="lifecycle-group"><summary>${title}</summary><div class="detail-panel">${body}</div></details>`;
+  const review = (id) => window.OwnerDesk?.review(id) || "";
   function findings(r) {
     return card(
       "سلامة الحسابات",
@@ -73,7 +74,17 @@
                       row(
                         f.ref,
                         esc(f.reason) +
-                          (f.amount == null ? "" : " · " + kd(f.amount)),
+                          (f.amount == null ? "" : " · " + kd(f.amount)) +
+                          review(
+                            JSON.stringify([
+                              r.summary.day,
+                              c.code,
+                              f.ref,
+                              f.reason,
+                              f.amount,
+                            ]),
+                          ) +
+                          (window.OwnerDesk?.reference(f) || ""),
                       ),
                     )
                     .join(""),
@@ -201,6 +212,7 @@
         ) +
         amount +
         evidence +
+        review(JSON.stringify([e.commit, e.collection, e.id])) +
         row(
           "مصدر التنفيذ",
           e.principal ? esc(e.principal) : "هوية الشخص غير مثبتة مستقلاً",
@@ -244,6 +256,7 @@
             )
             .join(""),
       ) +
+      review("close:" + r.day + ":" + !!r.summary) +
       totals(r, true) +
       card(
         "تغييرات سُجّلت بعد هذا اليوم · " + r.corrections.length,
@@ -252,7 +265,7 @@
             .map((c) =>
               row(
                 text(label, c.collection) + " · " + c.id,
-                `<button class="btn outline" data-date="${esc(c.day)}">${text(action, c.action)} · ${esc(c.day)}</button>`,
+                `<button class="btn outline" data-date="${esc(c.day)}">${text(action, c.action)} · ${esc(c.day)}</button>${review(JSON.stringify([c.commit, c.collection, c.id]))}`,
               ),
             )
             .join(""),
@@ -319,6 +332,27 @@
         changes.map(priorEntry).join(""),
     );
   }
+  async function readDay(selected) {
+    const user = owner();
+    if (!user) throw Error("owner");
+    const response = await fetch(
+      "https://us-central1-taxi-management-system-d8210.cloudfunctions.net/ownerLedger",
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + (await user.getIdToken()),
+        },
+        body: JSON.stringify({ data: { day: selected } }),
+      },
+    );
+    if (!response.ok) throw Error("unavailable");
+    const { result: report } = await response.json();
+    if (report.day !== selected) throw Error("date");
+    if (owner() !== user) throw Error("owner");
+    return report;
+  }
   let request = 0,
     timer;
   const owner = () =>
@@ -360,21 +394,7 @@
           "<p>فحص اللحظة فقط، من قراءات متتابعة قد تتغير أثناء الفحص. لا ينشئ إقفالاً ولا يثبت حالة يوم سابق.</p>" +
           totals(window.ownerLiveCheck(Object.fromEntries(data)), false);
       } else {
-        const response = await fetch(
-          "https://us-central1-taxi-management-system-d8210.cloudfunctions.net/ownerLedger",
-          {
-            method: "POST",
-            cache: "no-store",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: "Bearer " + (await user.getIdToken()),
-            },
-            body: JSON.stringify({ data: { day: selected } }),
-          },
-        );
-        if (!response.ok) throw Error("unavailable");
-        const { result: report } = await response.json();
-        if (report.day !== selected) throw Error("date");
+        const report = await readDay(selected);
         html = savedReport(report);
       }
       if (n === request && owner() === user) {
@@ -424,4 +444,13 @@
     host.replaceChildren();
   });
   window.OwnerLedger = { open };
+  Object.assign(window.OwnerLedger, {
+    readDay,
+    eventHtml,
+    priorEntry,
+    show(day) {
+      host.querySelector("input").value = day;
+      host.querySelector("[data-read]").click();
+    },
+  });
 })();
