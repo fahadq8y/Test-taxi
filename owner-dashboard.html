@@ -350,6 +350,7 @@
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
   <!-- Chart.js للجداول البيانية في مودال السائق -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="owner-debt-trend.js?v=1"></script>
   <script src="unified-balance.js?v=035"></script>
   <script src="audit-history.js?v=202610-changes-default"></script>
   <link rel="stylesheet" href="owner-balance-provenance.css?v=202610-owner-provenance">
@@ -2450,8 +2451,6 @@
   let ownerChart=null,ownerChartMode='detail',ownerChartRange=30;
   window.setOwnerChartMode=function(m){ownerChartMode=m;renderOwnerChart(gNavIds[gNavIndex]);};
   window.setOwnerChartRange=function(n){ownerChartRange=n;renderOwnerChart(gNavIds[gNavIndex]);};
-  function chartBuckets(d,range){const end=new Date(),start=new Date(end.getTime()-range*86400000),map={};gPayments.filter(p=>p.driverId===d.id).forEach(p=>{const dt=toDate(p.date);if(!dt||dt<start||dt>end)return;const k=range>45?`${dt.getFullYear()}-${dt.getMonth()+1}`:getMondayOfWeek(dt).toISOString().slice(0,10);map[k]||={label:k,rentPaid:0,violationsCharged:0,violationsCollected:0,oldPayment:0,residencyCharged:0,residencyCollected:0,advancesGiven:0,advancesCollected:0,totalDebt:0};const b=map[k],a=Number(p.amount||0);if(UPGRADE_TYPES.rent.includes(p.type))b.rentPaid+=a;if(p.type==='تحصيل مخالفة')b.violationsCollected+=a;if(p.type==='سداد مخالفة')b.violationsCharged+=a;if(p.type==='دين قديم')b.oldPayment+=a;if(p.type==='سداد رسوم إقامة')b.residencyCharged+=a;if(p.type==='تحصيل رسوم إقامة')b.residencyCollected+=a;if(p.type==='سلفة إلى السائق')b.advancesGiven+=a;if(p.type==='تحصيل سلفة من السائق')b.advancesCollected+=a;});const a=Object.values(map).sort((x,y)=>x.label.localeCompare(y.label));let run=detailed(d).totalDebt;a.forEach(b=>{run+=b.violationsCharged+b.residencyCharged+b.advancesGiven-b.rentPaid-b.violationsCollected-b.residencyCollected-b.advancesCollected-b.oldPayment;b.totalDebt=run;});return a;}
-  function renderOwnerChart(id){const d=gDriverMap[id],el=document.getElementById('ownerDebtChart');if(!d||!el)return;const a=chartBuckets(d,ownerChartRange),defs=ownerChartMode==='detail'?[['rentPaid','إيجار محصل','#16815a'],['violationsCharged','مخالفات محملة','#c26a2e'],['violationsCollected','مخالفات محصلة','#2e8b72'],['oldPayment','سداد دين قديم','#6573a6'],['residencyCharged','إقامة محملة','#aa5360'],['residencyCollected','إقامة محصلة','#4c9b9b'],['advancesGiven','سلف معطاة','#a87626'],['advancesCollected','سلف محصلة','#5b7e58'],['totalDebt','إجمالي الدين','#8f2525']]:[['totalDebt','إجمالي الدين','#8f2525']];if(ownerChart)ownerChart.destroy();ownerChart=new Chart(el,{type:'line',data:{labels:a.map(x=>x.label),datasets:defs.map(x=>({label:x[1],data:a.map(b=>b[x[0]]),borderColor:x[2],backgroundColor:x[2],borderWidth:x[0]==='totalDebt'?4:2,tension:.25,pointRadius:2}))},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,rtl:true},tooltip:{rtl:true}},scales:{y:{ticks:{callback:v=>v+' د.ك'}}}}});}
   /* Corrected chart, period cash, tracking aliases and ownerNotes persistence. */
   function transferRow(x){
     const text=[x.type,x.description,x.note,x.notes,x.category,x.title].filter(Boolean).join(' ').toLowerCase();
@@ -2484,32 +2483,49 @@
       return sum+Math.max(0,Math.floor((b-a)/86400000))*Number(p.rate||0);
     },0);
   }
-  chartBuckets=function(d,range){
-    const end=new Date(),start=new Date(end.getTime()-range*86400000),detail=detailed(d),monthly=range>45,map={};
-    const bucketKey=dt=>monthly?`${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}`:getMondayOfWeek(dt).toISOString().slice(0,10);
-    const bounds={};
-    for(let cursor=new Date(start);cursor<=end;cursor.setDate(cursor.getDate()+1)){
-      const dt=new Date(cursor),k=bucketKey(dt);
-      if(!bounds[k]){
-        const bucketStart=new Date(dt);bucketStart.setHours(0,0,0,0);
-        bounds[k]={label:k,start:bucketStart,end:new Date(dt)};
-      }
-      bounds[k].end=new Date(dt);bounds[k].end.setHours(23,59,59,999);
-    }
-    Object.keys(bounds).forEach(k=>map[k]={label:k,rentDue:engineRentDue(detail.periods,bounds[k].start,bounds[k].end),rentPaid:0,violationsCharged:0,violationsCollected:0,oldDebtOpening:0,oldPayment:0,residencyCharged:0,residencyCollected:0,advancesGiven:0,advancesCollected:0,totalDebt:0});
-     gPayments.filter(p=>p.driverId===d.id&&String(p.status||'').toLowerCase()!=='voided').forEach(p=>{const dt=toDate(p.date);if(!dt||dt<start||dt>end)return;const b=map[bucketKey(dt)];if(!b)return;ownerPaymentParts(p).forEach(a=>{const v=Number(a.amount||0),c=ownerPartClass(p,a);if(c==='rent')b.rentPaid+=v;if(c==='violationIn')b.violationsCollected+=v;if(c==='violationOut')b.violationsCharged+=v;if(c==='old')b.oldPayment+=v;if(c==='residencyOut')b.residencyCharged+=v;if(c==='residencyIn')b.residencyCollected+=v;if(c==='advanceOut')b.advancesGiven+=v;if(c==='advanceIn')b.advancesCollected+=v;});});
-    const arr=Object.values(map).sort((a,b)=>a.start-b.start);
-    if(arr[0])arr[0].oldDebtOpening=Number(detailed(d).oldDebts||0)+arr.reduce((s,b)=>s+b.oldPayment,0);
-    arr.forEach(b=>b.totalDebt=calcDebtAtDate(d,b.end));
-    if(arr.length)arr[arr.length-1].totalDebt=detail.totalDebt;
-    return arr;
-  };
-  renderOwnerChart=function(id){
+  const closeCache=OwnerDebtTrend.snapshots(day=>OwnerLedger.readDay(day));
+  firebase.auth().onAuthStateChanged(user=>{if(!user||user.email!==OWNER_EMAIL)closeCache.clear()});
+  function chartBuckets(d,range){
+    return OwnerDebtTrend.buckets(d,range,new Date(),detailed(d),gPayments,calculateDriverDebtDetailed,ownerPaymentParts,ownerPartClass);
+  }
+  function renderOwnerChart(id){
     const d=gDriverMap[id],el=document.getElementById('ownerDebtChart');if(!d||!el)return;const a=chartBuckets(d,ownerChartRange);
+    const panel=el.closest('.card'),note=panel.querySelector('[data-trend-source]');
+    panel.querySelectorAll('[data-days],[data-mode]').forEach(button=>{
+      const selected=button.dataset.days?+button.dataset.days===ownerChartRange:button.dataset.mode===ownerChartMode;
+      button.classList.toggle('active',selected);button.setAttribute('aria-pressed',String(selected));
+    });
     const defs=ownerChartMode==='detail'?[['rentDue','إيجار مستحق','#b36b20','bar'],['rentPaid','إيجار محصل','#15805a','bar'],['violationsCharged','مخالفات محملة','#9f3d3d','bar'],['violationsCollected','مخالفات محصلة','#267a78','bar'],['oldDebtOpening','رصيد الدين القديم','#5967a0','bar'],['oldPayment','سداد دين قديم','#7c83b8','bar'],['residencyCharged','إقامة محملة','#a95060','bar'],['residencyCollected','إقامة محصلة','#438f91','bar'],['advancesGiven','سلف معطاة','#a57620','bar'],['advancesCollected','سلف محصلة','#557c58','bar'],['totalDebt','إجمالي الدين','#8f2525','line']]:[['totalDebt','إجمالي الدين','#8f2525','line']];
     if(ownerChart)ownerChart.destroy();
-    ownerChart=new Chart(el,{type:'bar',data:{labels:a.map(x=>x.label),datasets:defs.map(x=>({type:x[3],label:x[1],data:a.map(b=>b[x[0]]),backgroundColor:x[2],borderColor:x[2],borderWidth:x[0]==='totalDebt'?4:1,borderRadius:3,tension:.25,pointRadius:x[0]==='totalDebt'?3:0,fill:false}))},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{display:true,rtl:true},tooltip:{rtl:true,mode:'index',intersect:false}},scales:{x:{stacked:false},y:{beginAtZero:false,ticks:{callback:v=>v+' د.ك'}}}}});
-  };
+    const source={live:'الرصيد الحالي',closed:'إقفال محفوظ',estimate:'تقدير من السجلات الحالية'};
+    const colors={live:'#174e76',closed:'#16765f',estimate:'#8f2525'};
+    const chart=ownerChart=new Chart(el,{
+      type:'bar',data:{labels:a.map(x=>x.label),datasets:defs.filter(([key])=>key==='totalDebt'||a.some(b=>b[key]!==0)).map(([key,label,color,type])=>({
+        type,label,data:a.map(b=>b[key]),backgroundColor:color,borderColor:color,borderWidth:type==='line'?3:1,
+        borderRadius:3,tension:0,pointRadius:4,fill:false,order:type==='line'?0:1,
+        pointBackgroundColor:ctx=>colors[a[ctx.dataIndex]?.source],pointBorderColor:'#fff',pointBorderWidth:1
+      }))},options:{animation:false,responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{legend:{display:true,rtl:true},tooltip:{rtl:true,mode:'index',intersect:false,callbacks:{
+          title:items=>{const b=a[items[0]?.dataIndex];return b?b.start.toLocaleDateString('ar-KW',{timeZone:'Asia/Kuwait'})+' — '+b.end.toLocaleDateString('ar-KW',{timeZone:'Asia/Kuwait'}):''},
+          label:ctx=>ctx.dataset.label+': '+money(ctx.parsed.y)+(ctx.dataset.type==='line'?' · '+source[a[ctx.dataIndex].source]:'')
+        }}},scales:{x:{stacked:false},y:{beginAtZero:ownerChartMode==='detail',ticks:{callback:v=>v+' د.ك'}}}
+      }
+    });
+    const caption=(pending,failed)=>{
+      const n=a.filter(b=>b.source==='closed').length;
+      note.textContent=(ownerChartRange===30?'أسبوعي (الاثنين إلى الأحد)':'شهري')+' · التاريخ نهاية الفترة بتوقيت الكويت. '+
+        (pending?'جاري التحقق من الإقفالات…':`إقفال محفوظ: ${n} · تقديري: ${a.length-1-n} · آخر نقطة رصيد اليوم.`)+
+        (failed?' تعذّر التحقق من بعض الإقفالات.':'')+(a[0].undated?' توجد حركات بلا تاريخ مستبعدة من التقدير.':'');
+    };
+    const user=firebase.auth().currentUser;
+    if(!user||user.email!==OWNER_EMAIL||user.isAnonymous){caption(false,true);return}
+    caption(true,false);
+    closeCache.apply(a,id,user).then(failed=>{
+      if(chart!==ownerChart||!el.isConnected||firebase.auth().currentUser!==user)return;
+      chart.data.datasets.find(x=>x.type==='line').data=a.map(b=>b.totalDebt);
+      chart.update('none');caption(false,failed);
+    });
+  }
   priorityItems=function(){
     const out=[],now=new Date();
     gDrivers.filter(d=>!d.isArchived).forEach(d=>{
@@ -2540,7 +2556,7 @@
       ${gNavIds.length>1?`<div class="modal-nav"><button class="mnav-btn" onclick="navDriver(-1)" ${gNavIndex<=0?'disabled':''}>▲ السابق</button><span class="mnav-counter">${gNavIndex+1} من ${gNavIds.length}</span><button class="mnav-btn" onclick="navDriver(1)" ${gNavIndex>=gNavIds.length-1?'disabled':''}>التالي ▼</button></div>`:''}
       <div class="mini-grid"><div class="kpi red"><div class="lbl">إجمالي الدين</div><div class="val">${money(x.totalDebt)}</div></div><div class="kpi orange"><div class="lbl">متأخر إيجار</div><div class="val">${money(x.lateAmount)}</div></div><div class="kpi"><div class="lbl">دين قديم</div><div class="val">${money(x.oldDebts)}</div></div><div class="kpi"><div class="lbl">آخر سداد</div><div class="val" style="font-size:16px">${fmtDate(x.lastPayment)}</div></div><div class="kpi blue"><div class="lbl">بداية العقد</div><div class="val" style="font-size:16px">${x.contractStart?fmtDate(x.contractStart):'بلا عقد'}</div></div><div class="kpi ${x.contractEnded?'red':'green'}"><div class="lbl">نهاية العقد</div><div class="val" style="font-size:16px">${x.contractEnd?fmtDate(x.contractEnd):'غير محدد'}</div><div class="sub">${x.contractEnded?'العقد منتهي':x.contractStart?'العقد مستمر':'لا يوجد عقد'}</div></div></div>
       <div class="card"><h3>شرح تغيّر الدين</h3><div class="explain-list">${[['إيجار متراكم',x.lateAmount],['مخالفات',x.violations],['إقامات',x.residencyFees],['دين قديم',x.oldDebts],['سلف صافية',x.netAdvance],['رصيد للسائق',-x.driverBalance],['الصافي',x.totalDebt]].map(q=>`<div class="explain-item">${q[0]}<strong>${money(q[1])}</strong></div>`).join('')}</div><p class="small-muted" style="margin-top:8px">الصافي = الإيجار المتراكم + كل الرسوم والسلف + الدين القديم − رصيد السائق. الأرقام محسوبة من محرك الرصيد الموحد.</p></div>
-      <div class="card"><h3>حركة الدين التاريخية · إعادة بناء تقريبية</h3><p class="small-muted">الرسم يعيد بناء التاريخ تقديرياً من البيانات الحالية؛ ليس لقطات أرصدة تاريخية مؤكدة، والقيم التاريخية غير المحفوظة تظل غير معروفة. الرصيد الحالي في الملخص مطابق لحساب محرك الرصيد الموحد، وليس تقديراً تاريخياً. راجع تبويب التدقيق للقيم السابقة واللاحقة المسجلة فعلياً.</p><div class="range-pills"><button class="range-pill ${ownerChartRange===30?'active':''}" onclick="setOwnerChartRange(30)">30 يوم</button><button class="range-pill ${ownerChartRange===90?'active':''}" onclick="setOwnerChartRange(90)">90 يوم</button><button class="range-pill ${ownerChartRange===365?'active':''}" onclick="setOwnerChartRange(365)">سنة</button></div><div class="mtabs"><button class="mtab-btn ${ownerChartMode==='detail'?'active':''}" onclick="setOwnerChartMode('detail')">تفصيل البنود التقديري</button><button class="mtab-btn ${ownerChartMode==='total'?'active':''}" onclick="setOwnerChartMode('total')">حركة إجمالي الدين التقديرية</button></div><div class="chart-box tall"><canvas id="ownerDebtChart"></canvas></div></div>
+      <div class="card"><h3>حركة الدين التاريخية</h3><p class="small-muted" data-trend-source aria-live="polite"></p><p class="small-muted">الأخضر إقفال محفوظ، والأحمر تقدير من السجلات الحالية، والأزرق رصيد اليوم. تفاصيل البنود تقديرية وقد تختلف عن الإقفال بعد التعديل.</p><div class="range-pills"><button class="range-pill ${ownerChartRange===30?'active':''}" data-days="30" onclick="setOwnerChartRange(30)">30 يوم</button><button class="range-pill ${ownerChartRange===90?'active':''}" data-days="90" onclick="setOwnerChartRange(90)">90 يوم</button><button class="range-pill ${ownerChartRange===365?'active':''}" data-days="365" onclick="setOwnerChartRange(365)">سنة</button></div><div class="mtabs"><button class="mtab-btn ${ownerChartMode==='detail'?'active':''}" data-mode="detail" onclick="setOwnerChartMode('detail')">تفصيل البنود التقديري</button><button class="mtab-btn ${ownerChartMode==='total'?'active':''}" data-mode="total" onclick="setOwnerChartMode('total')">إجمالي الدين فقط</button></div><div class="chart-box tall"><canvas id="ownerDebtChart"></canvas></div></div>
       <div class="card"><h3>متابعة المالك</h3><div class="mini-grid"><select id="fuStatus"><option value="daily follow-up">متابعة يومية</option><option value="weekly follow-up">متابعة أسبوعية</option><option value="promised payment">دفعة موعودة</option><option value="contract review">مراجعة عقد</option><option value="operational issue">مشكلة تشغيلية</option><option value="no follow-up">لا توجد متابعة</option></select><input id="fuDate" type="date"><input id="fuAmount" type="number" step=".001" placeholder="المبلغ الموعود"><input id="fuPromised" type="date"></div><div id="followupFulfillment" class="small-muted" style="margin:8px 0">جاري تحميل المتابعة...</div><button class="btn success" onclick="saveFollowup('${safe(id)}')">حفظ المتابعة</button></div>
       <div class="card"><h3>ملاحظات المالك الخاصة</h3><textarea id="ownerNoteText" placeholder="اكتب ملاحظة متابعة" style="min-height:85px"></textarea><button class="btn success" id="ownerNoteAddBtn" onclick="addOwnerNote()">إضافة ملاحظة</button><span id="ownerNoteStatus" role="status" aria-live="polite" style="font-size:12px;margin-inline-start:8px"></span><div id="ownerNotesList" style="margin-top:14px">جاري التحميل...</div></div>`;
     document.getElementById('driverModal').classList.add('active');
